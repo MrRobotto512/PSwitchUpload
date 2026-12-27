@@ -1,0 +1,43 @@
+wait 100
+ps5
+shot 60-home
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press A
+until Turn on Remote Play
+press A
+portal connecting 0
+
+shot 61-connecting
+time
+portal opening 0.1
+shot 62-clearing
+portal opening 0.3
+shot 63-clearer
+portal opening 0.65
+shot 64-opening
+portal opening 0.85
+shot 65-wide
+time
+game on
+wait 1300
+shot 66-game
+pad PLUS MINUS
+wait 150
+pad
+press UP
+press A
+portal closing 0.3
+shot 67-closing
+portal closing 0.75
+shot 68-closed
+game off
+settle
+wait 200
+shot 69-back

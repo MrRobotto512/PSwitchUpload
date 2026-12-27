@@ -24,6 +24,7 @@ pub mod gfx;
 pub mod launch;
 pub mod local;
 pub mod play;
+pub mod portal;
 #[cfg(test)]
 mod play_test;
 #[rustfmt::skip]
@@ -42,6 +43,7 @@ pub mod rp_stream;
 pub mod standin;
 pub mod sys;
 pub mod transfer;
+pub mod update;
 pub mod view;
 
 pub mod gen {

@@ -14,6 +14,44 @@ mod imp {
         fn ps5nx_space(free: *mut u64, total: *mut u64) -> c_int;
         fn ps5nx_ip() -> u32;
         fn ps5nx_log(line: *const c_char);
+        fn ps5nx_is_nsp() -> bool;
+        fn ps5nx_install_nsp(path: *const c_char, parts: *const Part, n: usize, why: *mut c_char, cap: usize) -> c_int;
+        fn ps5nx_replace_nro(path: *const c_char) -> c_int;
+    }
+
+    #[repr(C)]
+    struct Part {
+        id: [u8; 16],
+        at: u64,
+        size: u64,
+        meta: u32,
+    }
+
+    pub fn is_nsp() -> bool {
+        unsafe { ps5nx_is_nsp() }
+    }
+    fn path(p: &Path) -> Result<CString, String> {
+        use std::os::unix::ffi::OsStrExt;
+        CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string())
+    }
+    /// Puts the contents of an NSP in this title's place.
+    pub fn install_nsp(p: &Path, parts: &[crate::update::Part]) -> Result<(), String> {
+        let v: Vec<Part> = parts.iter().map(|p| Part { id: p.id, at: p.at, size: p.size, meta: p.meta.into() }).collect();
+        let (p, mut why) = (path(p)?, [0u8; 300]);
+        if unsafe { ps5nx_install_nsp(p.as_ptr(), v.as_ptr(), v.len(), why.as_mut_ptr().cast(), why.len()) } == 0 {
+            return Ok(());
+        }
+        let n = why.iter().position(|b| *b == 0).unwrap_or(0);
+        let t = String::from_utf8_lossy(&why[..n]).into_owned();
+        log(&format!("update: {t}"));
+        Err(t)
+    }
+    /// Swaps this app's own file for `p` when it closes.
+    pub fn replace_nro(p: &Path) -> Result<(), String> {
+        match unsafe { ps5nx_replace_nro(path(p)?.as_ptr()) } {
+            0 => Ok(()),
+            _ => Err("PS5Upload does not know where its own file is. Copy the new version to the SD card yourself.".into()),
+        }
     }
 
     /// The random source of getrandom 0.4 (`--cfg getrandom_backend="custom"`): libnx's
@@ -60,12 +98,25 @@ mod imp {
     pub fn ip() -> Option<std::net::Ipv4Addr> {
         std::env::var("PS5NX_IP").ok()?.parse().ok()
     }
+    /// PS5NX_NRO: be the file of hbmenu's instead of the HOME Menu's title.
+    pub fn is_nsp() -> bool {
+        std::env::var_os("PS5NX_NRO").is_none()
+    }
+    pub fn install_nsp(_: &Path, parts: &[crate::update::Part]) -> Result<(), String> {
+        log(&format!("installing {} parts", parts.len()));
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        std::env::var("PS5NX_REFUSE").map_or(Ok(()), Err)
+    }
+    pub fn replace_nro(p: &Path) -> Result<(), String> {
+        log(&format!("replacing with {}", p.display()));
+        Ok(())
+    }
     pub fn log(s: &str) {
         eprintln!("ps5nx: {s}");
     }
 }
 
-pub use imp::{ip, log, new_file, space};
+pub use imp::{install_nsp, ip, is_nsp, log, new_file, replace_nro, space};
 
 /// Whether to log every step of the Remote Play handshake: always on the Switch, where the log
 /// is all there is to go by when it does not work.

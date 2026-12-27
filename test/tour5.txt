@@ -1,0 +1,18 @@
+wait 100
+press DOWN 2
+press A
+until is available
+shot 70-available
+press A
+wait 700
+shot 71-getting
+press A
+settle
+press A
+until is available
+press A
+until Installing
+shot 72-installing
+until is installed
+shot 73-installed
+press A

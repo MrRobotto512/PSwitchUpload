@@ -746,3 +746,85 @@ impl Machine for Bench {
         self.rumbles.lock().unwrap().push((l, r));
     }
 }
+
+// ---- GitHub, for updates
+
+/// An NSP as `tools/make_nsp.py` lays it out, with noise for contents: two parts and the list.
+pub fn small_nsp(size: usize) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let part = |seed: u32, n: usize| {
+        let mut x = seed;
+        (0..n).map(|_| { x = x.wrapping_mul(1_103_515_245).wrapping_add(12345); (x >> 16) as u8 }).collect::<Vec<u8>>()
+    };
+    let parts = [(part(1, size), ".nca"), (part(2, size / 10), ".nca"), (part(3, 3000), ".cnmt.nca")];
+    let (mut table, mut names, mut data) = (Vec::new(), Vec::new(), Vec::new());
+    for (b, end) in &parts {
+        table.extend((data.len() as u64).to_le_bytes());
+        table.extend((b.len() as u64).to_le_bytes());
+        table.extend((names.len() as u64).to_le_bytes());
+        names.extend(Sha256::digest(b)[..16].iter().flat_map(|b| format!("{b:02x}").into_bytes()));
+        names.extend(format!("{end}\0").into_bytes());
+        data.extend(b);
+    }
+    let mut out = b"PFS0".to_vec();
+    out.extend(3u32.to_le_bytes());
+    out.extend((names.len() as u64).to_le_bytes());
+    [out, table, names, data].concat()
+}
+
+/// Serves one release with `file` in it from this computer, and answers with the address to ask.
+/// `how`: `chunked`, or what goes wrong: `damaged`, `short`, `long`; `slow` takes its time.
+pub fn releases(version: &str, file: Vec<u8>, how: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let digest: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
+    let asset = |name: &str| format!(r#"{{"name":"{name}","size":{},"digest":"sha256:{digest}","browser_download_url":"{at}/go"}}"#, file.len());
+    let json = format!(r#"{{"tag_name":"v{version}","assets":[{},{}]}}"#, asset("ps5upload.nro"), asset("PS5Upload.nsp"));
+    let (how, mut file, ask) = (how.to_string(), file, format!("{at}/latest"));
+    match how.as_str() {
+        "damaged" => file[1000] ^= 1,
+        "long" => file.push(0),
+        _ => {}
+    }
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut head = Vec::new();
+            let mut b = [0u8; 1024];
+            while !head.ends_with(b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(n) if n > 0 => head.extend(&b[..n]),
+                    _ => break,
+                }
+            }
+            let path = String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or("").to_string();
+            let body: &[u8] = match path.as_str() {
+                // As GitHub does: the file is somewhere else.
+                "/go" => {
+                    let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {at}/file\r\nContent-Length: 0\r\n\r\n").as_bytes());
+                    continue;
+                }
+                "/file" => &file,
+                _ => json.as_bytes(),
+            };
+            let _ = if how == "chunked" {
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+                for c in body.chunks(7001) {
+                    let _ = s.write_all(&[format!("{:x}\r\n", c.len()).as_bytes(), c, b"\r\n"].concat());
+                }
+                s.write_all(b"0\r\n\r\n")
+            } else {
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len()).as_bytes());
+                let body = if how == "short" && path == "/file" { &body[..body.len() / 2] } else { body };
+                body.chunks(100_000).try_for_each(|c| {
+                    if how == "slow" && path == "/file" {
+                        std::thread::sleep(Duration::from_millis(12));
+                    }
+                    s.write_all(c)
+                })
+            };
+        }
+    });
+    ask
+}

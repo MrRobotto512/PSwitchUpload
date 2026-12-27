@@ -26,6 +26,8 @@ pub struct Config {
     pub name: String,
     pub helper_port: u16,
     pub loader_port: u16,
+    /// Where the newest release of this app is described.
+    pub releases: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,11 @@ pub enum Event {
     PlayOff { host: String, everyone: bool },
     PairFailed(String),
     Play(crate::play::PlayEvent),
+    Release(Result<crate::update::Release, String>),
+    /// Bytes of the new version downloaded, and `None` once it is being installed.
+    UpdateProgress(Option<u64>),
+    /// `false`: stopped.
+    Updated(Result<bool, String>),
 }
 
 /// Why a call to the console failed.
@@ -540,6 +547,42 @@ impl Client {
 
     pub fn find(&self) {
         self.go(|i| async move { i.send(Event::Found(crate::discover::find(i.cfg.helper_port).await)) });
+    }
+
+    /// Asks GitHub for the newest release. A stopped question is not answered.
+    pub fn newest(&self, stop: Arc<AtomicBool>) {
+        let i = self.inner.clone();
+        self.rt.spawn_blocking(move || {
+            let r = crate::update::latest(&i.cfg.releases, crate::sys::is_nsp());
+            if !stop.load(Ordering::Relaxed) {
+                i.send(Event::Release(r));
+            }
+        });
+    }
+
+    pub fn update(&self, r: crate::update::Release, stop: Arc<AtomicBool>) {
+        let i = self.inner.clone();
+        self.rt.spawn_blocking(move || {
+            let nsp = crate::sys::is_nsp();
+            let to = i.cfg.dir.join("new-version");
+            let told = std::cell::Cell::new(0);
+            let step = |n: u64| {
+                if n >= told.get() + 300_000 || n == r.file.size {
+                    told.set(n);
+                    i.send(Event::UpdateProgress(Some(n)));
+                }
+            };
+            let done = crate::update::fetch(&r.file, &to, &step, &stop).and_then(|whole| {
+                // From here on there is no stopping it.
+                if !whole || stop.swap(true, Ordering::Relaxed) {
+                    let _ = std::fs::remove_file(&to);
+                    return Ok(false);
+                }
+                i.send(Event::UpdateProgress(None));
+                crate::update::install(&to, nsp).map(|()| true)
+            });
+            i.send(Event::Updated(done));
+        });
     }
 
     /// Gets this Switch its Remote Play keys, through the helper. `turn_on`: the person agreed to

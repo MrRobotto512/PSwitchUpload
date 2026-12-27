@@ -50,7 +50,7 @@ pub unsafe extern "C" fn ps5nx_start(dir: *const c_char, elf: *const c_char, fon
     let s = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     let fonts = unsafe { std::slice::from_raw_parts(fonts, n) };
     let fonts = fonts.iter().map(|f| unsafe { std::slice::from_raw_parts(f.data, f.len) }).collect();
-    let cfg = Config { dir: s(dir).into(), elf: s(elf).into(), name: "Nintendo Switch".into(), helper_port: 9120, loader_port: 9021 };
+    let cfg = Config { dir: s(dir).into(), elf: s(elf).into(), name: "Nintendo Switch".into(), helper_port: 9120, loader_port: 9021, releases: crate::update::LATEST.into() };
     match Client::new(cfg) {
         Ok((c, rx)) => {
             APP.set(Some((App::new(c, rx, light != 0, machine()), Canvas::new(Fonts::new(fonts)))));

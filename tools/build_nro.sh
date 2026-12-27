@@ -11,7 +11,7 @@ out=$target/nro
 "$here/tools/build_core.sh"
 mkdir -p "$out" "$here/dist/nsp"
 arch="-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE"
-for f in main posix video audio pad; do
+for f in main posix video audio pad install; do
   aarch64-none-elf-gcc $arch -std=gnu11 -O2 -g -Wall -Wextra -Werror -ffunction-sections -D__SWITCH__ -DPS5NX_VERSION="\"$version\"" \
     -I"$DEVKITPRO/libnx/include" -I"$DEVKITPRO/portlibs/switch/include" -c "$here/shim/$f.c" -o "$out/$f.o"
 done
@@ -20,7 +20,7 @@ for s in full:vert video:frag overlay:frag; do
 done
 wrap=; for f in rename fcntl fchmod chmod getsockopt; do wrap+=" -Wl,--wrap=$f"; done
 aarch64-none-elf-gcc -specs="$DEVKITPRO/libnx/switch.specs" $arch -g $wrap -Wl,-Map,"$out/ps5upload.map" \
-  "$out"/{main,posix,video,audio,pad}.o "$target/aarch64-nintendo-switch-homebrew/release/libps5nx_core.a" \
+  "$out"/{main,posix,video,audio,pad,install}.o "$target/aarch64-nintendo-switch-homebrew/release/libps5nx_core.a" \
   -L"$DEVKITPRO/portlibs/switch/lib" -L"$DEVKITPRO/libnx/lib" \
   -lavcodec -ldav1d -lswresample -lavutil -lopus -lz -ldeko3d -lnx -pthread -lm -o "$out/ps5upload.elf"
 nacptool --create "PS5Upload" "ps5upload-nx (after phantomptr/ps5upload)" "$version" "$out/control.nacp"

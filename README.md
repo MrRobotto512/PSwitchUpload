@@ -18,11 +18,14 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 
 - **Remote Play**: 720p or 1080p, up to 60 frames per second, with sound, vibration, motion and the touchscreen as touchpad
 - **Wakes the PS5** from rest mode, when its power settings allow it
+- **A portal** that swirls while the PS5 connects, then opens onto the game
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
 - **Transfers**: copy whole folders, with pause and cancel
 - **Console**: free space on every drive, temperatures and fan speed
 
 ## Screenshots
+
+<img src="docs/screenshots/connecting.png" width="800" alt="The portal while the PS5 connects: a swirling blue ring with the console's name under it">
 
 | Menu while playing | Files |
 |---|---|
@@ -41,6 +44,7 @@ background stands where the game would be. On a Switch the lettering looks sligh
 |---|---|---|
 | Remote Play | Works on one Switch and PS5 | Tested |
 | HOME Menu icon (NSP) | Works on the same Switch | Contents checked |
+| Updating from the app | Works on the same Switch, as NRO and as NSP | Download and checks tested; installing cannot be |
 | File transfers | **Not tried yet** | Tested |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
@@ -58,8 +62,15 @@ You need a Switch with Atmosphère, and a jailbroken PS5. Take one of these from
   opening any installed game, then choose PS5Upload. From the Album it gets much less memory, and
   Remote Play may not start.
 
-**Updating the NSP:** delete the old version from the HOME Menu first, then install the new one. Keep
-`/switch/ps5upload` on the SD card: it holds your pairing and settings.
+### Updating
+
+Choose **Check for updates** on the first screen. It downloads the newest release from this page,
+checks it, and installs it: the NSP in place on the HOME Menu, the NRO over its own file. The app
+contacts GitHub only when you choose this.
+
+Versions before 0.2.0 cannot do it, so update those by hand once. For the NSP, delete the old version
+from the HOME Menu first, then install the new one. Keep `/switch/ps5upload` on the SD card: it holds
+your pairing and settings.
 
 ## First time
 
@@ -144,6 +155,6 @@ some with small changes noted at the top: in `core/src`, `app_gen.rs`, `ddp.rs`,
 - [ps5upload](https://github.com/phantomptr/ps5upload), GPL-3.0: the protocol, the helper, the Remote Play code
 - [chiaki-ng](https://github.com/streetpea/chiaki-ng), AGPL-3.0: Remote Play
 - [playactor](https://github.com/dhleong/playactor), ISC: Remote Play registration
-- FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC)
+- FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC), rustls (Apache-2.0, ISC or MIT), Mozilla's root certificates by way of webpki-roots (CDLA-Permissive-2.0)
 
 Not made or approved by Sony, Nintendo or the ps5upload project.

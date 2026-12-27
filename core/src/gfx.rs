@@ -274,6 +274,7 @@ pub struct Canvas {
     clip: (i32, i32, i32, i32),
     pub fonts: Fonts,
     icons: HashMap<(*const u8, u32), Vec<u8>>,
+    portal: Option<crate::portal::Portal>,
 }
 
 fn blend(dst: &mut u32, c: Rgb, a: u32) {
@@ -292,7 +293,7 @@ fn blend(dst: &mut u32, c: Rgb, a: u32) {
 
 impl Canvas {
     pub fn new(fonts: Fonts) -> Self {
-        Canvas { px: vec![0xff00_0000; W * H], clip: (0, 0, W as i32, H as i32), fonts, icons: HashMap::new() }
+        Canvas { px: vec![0xff00_0000; W * H], clip: (0, 0, W as i32, H as i32), fonts, icons: HashMap::new(), portal: None }
     }
 
     pub fn clip(&mut self, r: Option<Rect>) {
@@ -311,6 +312,11 @@ impl Canvas {
     /// Nothing at all: what is drawn next goes over the game.
     pub fn clear_through(&mut self) {
         self.px.fill(0);
+    }
+
+    /// The way into the game, over the whole screen; `t` in seconds.
+    pub fn portal(&mut self, s: crate::portal::Scene, t: f32) {
+        self.portal.get_or_insert_default().draw(&mut self.px, s, t);
     }
 
     /// Dims everything drawn so far, under a dialog.

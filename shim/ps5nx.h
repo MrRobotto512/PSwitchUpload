@@ -27,6 +27,8 @@ typedef struct {
     uint32_t motion;
     float gyro[3], accel[3];
 } ps5nx_pad_t;
+// A file inside an NSP: its content id, and where it is.
+typedef struct { uint8_t id[16]; uint64_t at, size; uint32_t meta; } ps5nx_part_t;
 typedef struct { char title[128]; char initial[512]; uint32_t kind; uint32_t max; } ps5nx_keyboard_t;
 
 // Rust.
@@ -54,8 +56,14 @@ void ps5nx_audio_close(void);
 void ps5nx_pad(ps5nx_pad_t *out);
 void ps5nx_rumble(uint8_t strong, uint8_t weak);
 void ps5nx_urgent(void);
+bool ps5nx_is_nsp(void);
+int ps5nx_install_nsp(const char *path, const ps5nx_part_t *parts, size_t n, char *why, size_t cap);
+int ps5nx_replace_nro(const char *path);
 
 // C, for main.c.
+void ps5nx_self(const char *path);
+void ps5nx_install_tidy(void);
+void ps5nx_replace_now(void);
 int ps5nx_screen_open(void);
 void ps5nx_screen(const void *overlay, int changed, int docked);
 void ps5nx_screen_close(void);

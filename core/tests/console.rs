@@ -57,6 +57,7 @@ impl Rig {
             name: "Switch".into(),
             helper_port: self.port,
             loader_port: self.port + 2,
+            releases: String::new(),
         };
         self.app = Some(Client::new(cfg).unwrap());
     }

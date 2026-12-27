@@ -1,6 +1,6 @@
 //! The app: what is on the screen, and what every button and tap does. Drawing is in `view.rs`.
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
@@ -8,7 +8,9 @@ use crate::client::{join, Client, Console, Entry, Event, Hardware, Volume};
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::play::{Machine, Play, PlayEvent, Saved, RATES};
+use crate::portal::{Scene, CLOSE, OPEN};
 use crate::rp_stream::button;
+use crate::update::{newer, Release, VERSION};
 use crate::sys::size_text;
 use crate::transfer::{Job, State, Transfer};
 
@@ -101,6 +103,9 @@ pub enum Then {
     PressFor(u32, u64),
     Stats,
     StopPlay,
+    CheckUpdate,
+    Update(Release),
+    StopUpdate,
 }
 
 impl std::fmt::Debug for Transfer {
@@ -195,6 +200,15 @@ struct Playing {
     /// The game is on the screen.
     picture: bool,
     stats: String,
+    /// What the PS5 is called.
+    name: String,
+    /// How long the portal has been opening, and closing, in ms.
+    open: f32,
+    came: u64,
+    pictures: u32,
+    shut: Option<f32>,
+    /// It ended while the portal was still closing.
+    ended: Option<Option<String>>,
 }
 
 pub struct Scan {
@@ -258,6 +272,11 @@ pub struct App {
     pub play_cur: usize,
     playing: Option<Playing>,
     overlaid: bool,
+    /// Asking for or fetching a new version, with the way to stop it.
+    updating: Option<Arc<AtomicBool>>,
+    /// The new version is being put in place, and which one it is.
+    installing: bool,
+    new_version: Option<Release>,
 }
 
 impl App {
@@ -304,11 +323,16 @@ impl App {
             play_cur: 0,
             playing: None,
             overlaid: false,
+            updating: None,
+            installing: false,
+            new_version: None,
         }
     }
 
     /// One frame's worth of thinking; the answer says what the C side must do.
     pub fn update(&mut self, i: Input) -> u32 {
+        // Opening a screen takes a moment the portal is not to skip.
+        let step = i.ms.saturating_sub(self.ms).min(34) as f32;
         self.ms = i.ms;
         while let Ok(e) = self.rx.try_recv() {
             self.event(e);
@@ -330,6 +354,25 @@ impl App {
             self.touched(i.touch);
         }
         self.tick();
+        if let Some(p) = self.playing.as_mut().filter(|p| p.picture) {
+            match &mut p.shut {
+                Some(s) => *s += step,
+                None => {
+                    // How smooth it was, for the log.
+                    if p.open < OPEN && p.open + step >= OPEN {
+                        crate::sys::log(&format!("the portal opened in {} ms, {} pictures", self.ms - p.came, p.pictures));
+                    }
+                    p.pictures += 1;
+                    p.open += step;
+                }
+            }
+            if p.ended.is_some() && p.shut.is_none_or(|s| s >= CLOSE) {
+                let why = p.ended.take().flatten();
+                self.over(why);
+            }
+        }
+        let scene = self.scene().is_some();
+        self.dirty |= scene;
         let mut out = 0;
         if let Some(p) = &self.playing {
             out |= BUSY;
@@ -337,7 +380,7 @@ impl App {
         }
         if self.in_game() {
             out |= PLAY;
-            let over = self.dialog.is_some() || self.stats().is_some();
+            let over = scene || self.dialog.is_some() || self.stats().is_some();
             // Nothing over the game: nothing to draw, only to take away.
             self.dirty = self.dirty && over || over != self.overlaid;
             self.overlaid = over;
@@ -356,7 +399,7 @@ impl App {
         if self.ask.is_some() {
             out |= KEYBOARD;
         }
-        if self.client.inner.queue.running() || self.client.inner.launching.load(Ordering::Relaxed) {
+        if self.updating.is_some() || self.client.inner.queue.running() || self.client.inner.launching.load(Ordering::Relaxed) {
             out |= BUSY;
         }
         out
@@ -376,6 +419,22 @@ impl App {
     /// The game is on the screen.
     pub fn in_game(&self) -> bool {
         self.playing.as_ref().is_some_and(|p| p.picture)
+    }
+
+    /// The portal, while it is on the screen.
+    pub fn scene(&self) -> Option<Scene> {
+        let p = self.playing.as_ref()?;
+        if !p.picture {
+            return self.dialog.as_ref().is_some_and(|d| d.spin).then_some(Scene::Connecting);
+        }
+        match p.shut {
+            Some(s) => Some(Scene::Closing((s / CLOSE).min(1.0))),
+            None => (p.open < OPEN && self.dialog.is_none()).then(|| Scene::Opening(p.open / OPEN)),
+        }
+    }
+
+    pub fn playing_with(&self) -> &str {
+        self.playing.as_ref().map_or("", |p| &p.name)
     }
 
     /// The line over the game, when it is wanted.
@@ -559,6 +618,32 @@ impl App {
             }
             Event::PairFailed(t) => self.tell("Remote Play did not pair", t),
             Event::Play(e) => self.played(e),
+            Event::Release(r) => self.released(r),
+            Event::UpdateProgress(n) => {
+                if let (Some(d), Some(r), true) = (&mut self.dialog, &self.new_version, self.updating.is_some()) {
+                    match n {
+                        Some(n) => d.text = format!("{} of {}", size_text(n), size_text(r.file.size)),
+                        None => {
+                            self.installing = true;
+                            d.text = "Installing. Leave the Switch on.".into();
+                            d.choices.clear();
+                            d.back = Then::Nothing;
+                        }
+                    }
+                }
+            }
+            Event::Updated(r) => {
+                let (new, was) = (self.new_version.take(), self.updating.take());
+                let was_installing = std::mem::take(&mut self.installing);
+                match (r, was, new) {
+                    (Ok(true), _, Some(new)) => {
+                        let (how, button) = if crate::sys::is_nsp() { ("Close PS5Upload now, then open it again.", "Close PS5Upload") } else { ("PS5Upload starts again to use it.", "Start again") };
+                        self.question(format!("Version {} is installed", new.version), how, vec![choice(button, Then::Quit)]);
+                    }
+                    (Err(t), Some(s), _) if !s.load(Ordering::Relaxed) || was_installing => self.tell("The update did not work", t),
+                    _ => self.dialog = None,
+                }
+            }
             Event::Lost => self.up = false,
             Event::Back => {
                 self.up = true;
@@ -768,7 +853,7 @@ impl App {
 
     fn home_key(&mut self, k: u32) {
         let found = self.home_found();
-        let (saved, all) = (self.home.len(), self.home.len() + found.len() + 2);
+        let (saved, all) = (self.home.len(), self.home.len() + found.len() + 3);
         match k {
             key::UP => self.home_cur = (self.home_cur + all - 1) % all,
             key::DOWN => self.home_cur = (self.home_cur + 1) % all,
@@ -782,7 +867,9 @@ impl App {
                     self.menu(named(&c.name).to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
                 } else if let Some(f) = found.get(i - saved) {
                     self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), key: String::new() }));
-                } else if i == all - 2 {
+                } else if i == all - 1 {
+                    self.run(Then::CheckUpdate);
+                } else if i == all - 3 {
                     if !self.scan.busy {
                         self.scan = Scan { found: Vec::new(), busy: true, ran: false };
                         self.home_cur = saved;
@@ -868,6 +955,9 @@ impl App {
     }
 
     fn game_menu(&mut self) {
+        if let Some(p) = &mut self.playing {
+            p.open = OPEN;
+        }
         // No key of the app's brought it, and the statistics may be on the screen already.
         self.dirty = true;
         let stats = if self.saved_play.settings.stats { "Hide the statistics" } else { "Show the statistics" };
@@ -891,17 +981,48 @@ impl App {
                 self.question("Passcode", text, vec![choice("Enter the passcode", Then::EnterPasscode), choice("Cancel", Then::NoPasscode)]);
             }
             PlayEvent::Picture => {
+                p.came = self.ms;
                 p.picture = true;
                 self.dialog = None;
             }
             PlayEvent::Stats(t) => p.stats = t,
-            PlayEvent::Ended(why) => {
-                self.playing = None;
-                self.dialog = None;
-                if let Some(t) = why {
-                    self.tell("Remote Play ended", t);
-                }
-            }
+            PlayEvent::Ended(why) if p.shut.is_some_and(|s| s < CLOSE) => p.ended = Some(why),
+            PlayEvent::Ended(why) => self.over(why),
+        }
+    }
+
+    fn over(&mut self, why: Option<String>) {
+        self.playing = None;
+        self.dialog = None;
+        self.dirty = true;
+        if let Some(t) = why {
+            self.tell("Remote Play ended", t);
+        }
+    }
+
+    // ---- new versions of this app
+
+    fn released(&mut self, r: Result<Release, String>) {
+        if self.updating.take().is_none() {
+            return;
+        }
+        let r = match r {
+            Ok(r) => r,
+            Err(t) => return self.tell("Could not look for a new version", t),
+        };
+        let v = r.version.clone();
+        if newer(&v, VERSION) {
+            let text = format!("You have {VERSION}. The download is {}. Your PS5s, pairing and settings stay.", size_text(r.file.size));
+            return self.question(format!("Version {v} is available"), text, vec![choice("Update now", Then::Update(r)), choice("Not now", Then::Nothing)]);
+        }
+        let (title, text, again) = if v == VERSION {
+            ("You have the newest version".to_string(), format!("Version {v}."), "Install it again".to_string())
+        } else {
+            (format!("Version {VERSION} is newer than the released one"), format!("The newest release on GitHub is {v}."), format!("Go back to {v}"))
+        };
+        self.question(title, text, vec![choice(&again, Then::Update(r)), choice("OK", Then::Nothing)]);
+        if let Some(d) = &mut self.dialog {
+            d.cur = 1;
         }
     }
 
@@ -1208,15 +1329,47 @@ impl App {
                 self.home_cur = 0;
             }
             Then::Quit => self.quit = true,
+            Then::CheckUpdate => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.updating = Some(stop.clone());
+                self.busy("Looking for a new version", "", Then::StopUpdate);
+                self.client.newest(stop);
+            }
+            Then::Update(r) => {
+                if self.client.inner.queue.running() {
+                    return self.tell("A transfer is running", "Wait until it is done, or pause it. Then update.");
+                }
+                let stop = Arc::new(AtomicBool::new(false));
+                self.updating = Some(stop.clone());
+                self.busy(&format!("Getting version {}", r.version), "", Then::StopUpdate);
+                self.new_version = Some(r.clone());
+                self.client.update(r, stop);
+            }
+            Then::StopUpdate => {
+                if self.installing {
+                    return;
+                }
+                if let Some(s) = &self.updating {
+                    s.store(true, Ordering::Relaxed);
+                }
+                if self.new_version.is_some() {
+                    // The file on the card is still being written: until that ends, no new start.
+                    self.busy("Stopping", "", Then::Nothing);
+                } else {
+                    self.updating = None;
+                }
+            }
             Then::Play(host) => {
                 if self.playing.is_some() {
                     return;
                 }
                 let Some(k) = self.saved_play.keys(&host).cloned() else { return self.run(Then::PairPlay(host, false)) };
                 self.busy("Starting Remote Play", "", Then::StopPlay);
+                let name = self.home.iter().find(|c| c.host == host).map_or("", |c| &c.name);
+                let name = named(name).to_string();
                 let tx = self.client.inner.tx.clone();
                 match Play::start(&k, self.saved_play.settings.clone(), self.machine.clone(), move |e| drop(tx.send(Event::Play(e)))) {
-                    Ok(play) => self.playing = Some(Playing { play, picture: false, stats: String::new() }),
+                    Ok(play) => self.playing = Some(Playing { play, picture: false, stats: String::new(), name, open: 0.0, came: 0, pictures: 0, shut: None, ended: None }),
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
             }
@@ -1239,8 +1392,9 @@ impl App {
                 self.save_play();
             }
             Then::StopPlay => {
-                if let Some(p) = &self.playing {
+                if let Some(p) = &mut self.playing {
                     p.play.stop();
+                    p.shut = p.picture.then_some(0.0);
                     self.busy("Stopping Remote Play", "", Then::Nothing);
                 }
             }

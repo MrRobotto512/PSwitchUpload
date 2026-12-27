@@ -3,12 +3,18 @@
 //! `settle`, `wait ms`, `until text` (a dialog or a toast holding it), `code file`, `shown title` (that dialog is on the screen), `shot name`.
 #[cfg(not(target_os = "horizon"))]
 fn main() {
-    use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, standin, view};
+    use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, portal::Scene, standin, view};
     use std::io::Write;
     use std::time::{Duration, Instant};
     let a: Vec<String> = std::env::args().collect();
+    // PS5NX_RELEASE=0.9.0: the newest version on offer, `slow` or `damaged` after a colon.
+    let a_release = || {
+        let r = std::env::var("PS5NX_RELEASE").unwrap_or("9.0.0:slow".into());
+        let (v, how) = r.split_once(':').unwrap_or((&r, ""));
+        standin::releases(v, standin::small_nsp(20_000_000), how)
+    };
     let port: u16 = std::env::var("PS5NX_PORT").map_or(9120, |p| p.parse().unwrap());
-    let cfg = Config { dir: a[1].clone().into(), elf: a[2].clone().into(), name: "Nintendo Switch".into(), helper_port: port, loader_port: port + 2 };
+    let cfg = Config { dir: a[1].clone().into(), elf: a[2].clone().into(), name: "Nintendo Switch".into(), helper_port: port, loader_port: port + 2, releases: a_release() };
     let fonts = a[4..].iter().map(|f| &*std::fs::read(f).unwrap().leak()).collect();
     let (c, rx) = Client::new(cfg).unwrap();
     let bench = standin::Bench::new(10_000, 60);
@@ -105,6 +111,20 @@ fn main() {
             "pressed" => {
                 let code: Vec<u8> = rest.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
                 assert!(ps5.as_ref().unwrap().seen.feedback.lock().unwrap().iter().any(|(k, b)| *k == 1 && b.windows(code.len()).any(|w| w == code)), "{line}");
+            }
+            // Waits until the portal has been opening or closing for so much of its time.
+            "portal" => {
+                let (what, at) = rest.split_once(' ').unwrap();
+                let at: f32 = at.parse().unwrap();
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    match (app.scene(), what) {
+                        (Some(Scene::Opening(p)), "opening") | (Some(Scene::Closing(p)), "closing") if p >= at => break,
+                        (Some(Scene::Connecting), "connecting") => break,
+                        _ => assert!(Instant::now() < end, "never came: {line}"),
+                    }
+                }
             }
             "shown" => assert_eq!(on_screen.borrow().as_deref(), Some(rest), "not on the screen: {line}"),
             "shot" => {

@@ -1,6 +1,7 @@
 //! How the app looks: 1280 x 720, everything reachable with a thumb.
 use crate::app::{key, named, App, Hit, Tab, TABS};
 use crate::client::Entry;
+use crate::portal::{Portal, Scene};
 use crate::gfx::{icons, rect, Canvas, Rect, Rgb, H, W};
 use crate::sys::size_text;
 use crate::transfer::State;
@@ -40,6 +41,9 @@ const LIGHT: Theme = Theme {
 pub fn draw(app: &mut App, c: &mut Canvas) {
     let t = if app.light { &LIGHT } else { &DARK };
     c.clip(None);
+    if app.scene().is_some() {
+        return portal(app, c);
+    }
     if app.in_game() {
         return over_game(app, c, t);
     }
@@ -178,6 +182,7 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     let what = if app.scan.busy { "Looking for PS5s" } else { "Find a PS5 on the network" };
     rows.push((icons::SEARCH, what.into(), String::new(), false));
     rows.push((icons::PLUS, "Enter a PS5's address".into(), String::new(), false));
+    rows.push((icons::DOWN, "Check for updates".into(), format!("Version {}", crate::update::VERSION), false));
     let (x, w, h, gap) = (190.0, 900.0, 72.0, 10.0);
     c.label(x, HEAD + 44.0, 30.0, t.text, "Choose your PS5");
     let shown = 6;
@@ -198,9 +203,9 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         c.label(x + 74.0, r.mid_y(), 24.0, t.text, &name);
         hits.push((r, Hit::Item(n)));
     }
-    if rows.len() == 2 {
+    if rows.len() == 3 {
         for (i, l) in ["The PS5 must be jailbroken, switched on, and on the same network as this Switch.", "Finding it works best with Remote Play turned on in the PS5's settings."].iter().enumerate() {
-            c.label(x, HEAD + 284.0 + i as f32 * 30.0, 20.0, t.muted, l);
+            c.label(x, HEAD + 366.0 + i as f32 * 30.0, 20.0, t.muted, l);
         }
     }
     if app.home_cur < saved {
@@ -229,6 +234,44 @@ fn files(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hint
         }
     }
     hints.push((key::A, if opens { "Open" } else { "Actions" }));
+}
+
+/// The portal between the app and the game. Always dark, like a game's own loading screens.
+fn portal(app: &mut App, c: &mut Canvas) {
+    let Some(scene) = app.scene() else { return };
+    let t = &DARK;
+    let mut hits = Vec::new();
+    let secs = app.ms as f32 / 1000.0;
+    c.portal(scene, secs);
+    if scene == Scene::Connecting {
+        for (x, y, size, a) in Portal::specks(secs).filter(|s| s.1 < 490.0) {
+            c.shade(rect(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, 0xbfe2ff, a);
+        }
+        if let Some(d) = &app.dialog {
+            let text = if d.text.is_empty() { &d.title } else { &d.text };
+            for (i, l) in c.fonts.wrap(text, 20.0, 900.0).iter().take(2).enumerate() {
+                c.label_mid(W as f32 / 2.0, 566.0 + i as f32 * 28.0, 20.0, t.muted, l);
+            }
+            for (i, ch) in d.choices.iter().enumerate() {
+                let r = rect(W as f32 / 2.0 - 110.0, 630.0, 220.0, 50.0);
+                focus(c, t, r, 25.0);
+                c.label_mid(W as f32 / 2.0, r.mid_y(), 20.0, t.text, &ch.label);
+                hits.push((r, Hit::Option(i)));
+            }
+        }
+    }
+    // The name goes before the game comes: it fades into what is behind it.
+    let left = match scene {
+        Scene::Connecting => 1.0,
+        Scene::Opening(p) => 1.0 - p / 0.3,
+        Scene::Closing(_) => 0.0,
+    };
+    if left > 0.0 {
+        let mix = |at: u32, dark: f32| ((dark + ((t.text >> at & 255) as f32 - dark) * left) as u32) << at;
+        let name = c.fonts.fit(app.playing_with(), 30.0, 900.0);
+        c.label_mid(W as f32 / 2.0, 526.0, 30.0, mix(16, 8.0) | mix(8, 13.0) | mix(0, 32.0), &name);
+    }
+    app.hits = hits;
 }
 
 /// The game shows through everywhere nothing is drawn.

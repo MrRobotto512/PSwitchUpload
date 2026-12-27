@@ -98,7 +98,7 @@ static int fail(const char *why, int code) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     static ps5nx_font_t font[PlSharedFontType_Total];
     static u32 overlay[PS5NX_W * PS5NX_H];
     PadState pad;
@@ -110,6 +110,8 @@ int main(void) {
     chdir("sdmc:/");
     ps5nx_log_open(APP_DIR);
     ps5nx_log("PS5Upload " PS5NX_VERSION " started");
+    ps5nx_self(argc > 0 ? argv[0] : NULL);
+    ps5nx_install_tidy();
     if (R_FAILED(romfsInit())) return fail("The app file is damaged", 1);
     if (!sockets_up()) return fail("The network could not be opened", (int)socketGetLastResult());
     nifmInitialize(NifmServiceType_User);
@@ -197,6 +199,7 @@ int main(void) {
     nifmExit();
     socketExit();
     romfsExit();
+    ps5nx_replace_now();
     ps5nx_log("closed");
     ps5nx_log_close();
     appletUnlockExit();
