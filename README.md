@@ -1,16 +1,59 @@
-# PSwitchUpload: PS5Upload for the Nintendo Switch
+<div align="center">
 
-Remote Play and file management for a jailbroken PS5, as a homebrew app for Atmosphère. It is based
-on [ps5upload](https://github.com/phantomptr/ps5upload) 14.0.11 and uses the same helper on the PS5.
+<img src="icon.jpg" width="110" alt="">
 
-Remote Play from the NRO is confirmed working on one real Switch and PS5 (December 2026), by its
-user's report. Which picture settings were used is not recorded. The NSP installs and opens on the same
-Switch. File transfers have only been tested on a computer so far.
+# PSwitchUpload
+
+**Play your PS5 on your Switch, and move files between them.**<br>
+A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https://github.com/phantomptr/ps5upload).
+
+[![Release](https://img.shields.io/github/v/release/MrRobotto512/PSwitchUpload?label=release&color=0a72ea)](https://github.com/MrRobotto512/PSwitchUpload/releases/latest)
+[![Licence](https://img.shields.io/badge/licence-AGPL--3.0-0a72ea)](LICENSE)
+
+**[Download](https://github.com/MrRobotto512/PSwitchUpload/releases/latest)** ·
+[Install](#install) · [First time](#first-time) · [Controls](#controls-while-playing) · [Problems](#if-something-is-wrong)
+
+<img src="docs/screenshots/play.png" width="800" alt="The Play tab: a large Start Remote Play button above the picture, quality and controller settings">
+
+</div>
+
+## What it does
+
+- **Remote Play**: 720p or 1080p, up to 60 frames per second, with sound, vibration, motion and the touchscreen as touchpad
+- **Wakes the PS5** from rest mode, when its power settings allow it
+- **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
+- **Transfers**: copy whole folders, with pause and cancel
+- **Console**: free space on every drive, temperatures and fan speed
+
+## Screenshots
+
+| Menu while playing | Files |
+|---|---|
+| ![The Remote Play menu over the picture: back to the game, PS button, Create button, statistics, stop](docs/screenshots/menu.png) | ![The Switch's SD card and the PS5's data folder side by side](docs/screenshots/files.png) |
+| **Send, rename, delete** | **Transfers** |
+| ![The actions for a folder: send to the PS5, rename, new folder, select all, refresh, delete](docs/screenshots/actions.png) | ![A folder being sent, with its progress](docs/screenshots/transfer.png) |
+| **Storage and temperatures** | **Finding your PS5** |
+| ![Free space on three drives, with temperatures and fan speed](docs/screenshots/console.png) | ![A PS5 found on the network, with its helper running](docs/screenshots/find.png) |
+
+<sub>Taken from the app running on a computer, with a stand-in PS5 and made-up files. The coloured
+background stands where the game would be. On a Switch the lettering looks slightly different.</sub>
+
+## What has been tested
+
+| | On a real Switch | On a computer |
+|---|---|---|
+| Remote Play | Works on one Switch and PS5 | Tested |
+| HOME Menu icon (NSP) | Works on the same Switch | Contents checked |
+| File transfers | **Not tried yet** | Tested |
+
+Try transfers with a small file you have a copy of first. If something works or fails for you, please
+[open an issue](https://github.com/MrRobotto512/PSwitchUpload/issues) with your Switch firmware and
+Atmosphère versions.
 
 ## Install
 
 You need a Switch with Atmosphère, and a jailbroken PS5. Take one of these from
-[Releases](https://github.com/MrRobotto512/PSwitchUpload/releases):
+[Releases](https://github.com/MrRobotto512/PSwitchUpload/releases/latest):
 
 - **PS5Upload.nsp**: an icon on the HOME Menu. Install it with DBI or another installer. The Switch
   needs up-to-date signature patches.
@@ -27,6 +70,10 @@ You need a Switch with Atmosphère, and a jailbroken PS5. Take one of these from
 3. If the helper is not running, choose **Send the helper**.
 4. On the **Play** tab, choose **Start Remote Play**. The first start pairs the Switch, and asks
    before it switches Remote Play on in the PS5's settings.
+
+| Entering the PS5's code, when it asks for one | Turning on Remote Play |
+|---|---|
+| ![The app asks for the six-digit code the PS5 shows](docs/screenshots/pair.png) | ![The app asks before it turns on Remote Play](docs/screenshots/turn-on.png) |
 
 After that the helper is not needed for playing: choose the PS5 on the first screen, then **Remote
 Play**. A PS5 in rest mode is woken, if its Power Saving settings allow staying connected to the
@@ -85,7 +132,7 @@ or commit it.
 The tests need ps5upload's source in a folder named `ps5upload` beside this one, and both folders
 mounted in the container. `test/build_fakeps5.sh` builds a stand-in PS5 from it; then `test/run.sh`
 runs the core's tests, `test/sim.sh` walks through the screens, `test/colours.sh` checks the
-picture's colours and `test/nsp.sh` the NSP packer.
+picture's colours, `test/nsp.sh` the NSP packer. `test/gallery.sh` takes the screenshots on this page.
 
 ## Licence
 

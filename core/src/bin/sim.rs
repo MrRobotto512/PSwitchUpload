@@ -78,13 +78,13 @@ fn main() {
                     assert!(Instant::now() < end, "never came: {line}; showing: {shown}");
                 }
             }
-            // A PS5 with Remote Play: `ps5 [asleep] [passcode=1234] [quit=300]`, `ps5 off`.
+            // A PS5 with Remote Play: `ps5 [ip=127.0.0.1] [asleep] [passcode=1234] [quit=300]`, `ps5 off`.
             "ps5" => {
                 ps5 = None;
                 let get = |k: &str| rest.split(' ').find_map(|w| w.strip_prefix(k)).map(String::from);
                 let o = standin::Options { asleep: rest.contains("asleep"), passcode: get("passcode="), quit_after: get("quit=").map(|n| n.parse().unwrap()), ..Default::default() };
                 if rest != "off" {
-                    ps5 = Some(standin::Console::start("127.0.0.1", o));
+                    ps5 = Some(standin::Console::start(&get("ip=").unwrap_or("127.0.0.1".into()), o));
                 }
             }
             // Holds buttons on the controller as the game sees it.
@@ -132,12 +132,13 @@ fn main() {
             })
         };
         let mut raw = Vec::new();
-        for row in px.chunks(W) {
+        for (y, row) in px.chunks(W).enumerate() {
             raw.push(0);
-            row.iter().for_each(|p| {
-                // Over the game: a grey-green game shows through.
+            row.iter().enumerate().for_each(|(x, p)| {
+                // Over the game: plain colours show through, as there is no game here.
                 let (b, a) = (p.to_le_bytes(), 255 - (p >> 24));
-                raw.extend([(b[0], 70), (b[1], 110), (b[2], 90)].map(|(c, g): (u8, u32)| c + (g * a / 255) as u8));
+                let (x, y) = ((x * 90 / W) as u32, (y * 70 / H) as u32);
+                raw.extend([(b[0], 40 + x), (b[1], 60 + y), (b[2], 150 - y + x / 2)].map(|(c, g): (u8, u32)| c + (g * a / 255) as u8));
             });
         }
         // Stored blocks: no compression needed for a test picture.

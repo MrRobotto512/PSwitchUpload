@@ -28,7 +28,7 @@ fn helper(root: &Path, state: &Path, port: u16, launch: Option<(String, String)>
     std::fs::create_dir_all(state.join("jobs")).unwrap();
     let peers = state.join("peers");
     let vol = |p: &str, fs: &str, total: u64, free: u64| {
-        format!(r#"{{"path":"{}/{p}","mount_from":"/dev/x","fs_type":"{fs}","total_bytes":{total},"free_bytes":{free},"writable":true,"is_placeholder":false}}"#, root.display())
+        format!(r#"{{"path":"{}/{p}","mount_from":"/dev/x","fs_type":"{fs}","total_bytes":{total},"free_bytes":{free},"writable":true,"is_placeholder":false}}"#, root.display().to_string().trim_end_matches('/'))
     };
     let vols = format!(r#"{{"volumes":[{},{},{}]}}"#, vol("data", "nullfs", 848_000_000_000, 301_000_000_000),
         vol("mnt/ext1", "bfs", 1_000_000_000_000, 742_000_000_000), vol("mnt/usb0", "exfatfs", 256_000_000_000, 90_500_000_000));

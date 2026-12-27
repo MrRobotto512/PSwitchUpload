@@ -1,0 +1,55 @@
+wait 100
+ps5 ip=192.168.1.42
+press A
+settle
+shot find
+press A
+until six-digit
+shot pair
+press A
+code /switch/.x/state/code
+settle
+wait 200
+shot play
+press A
+until Turn on Remote Play
+shot turn-on
+press A
+game on
+pad PLUS MINUS
+wait 150
+pad
+press DOWN 4
+press A
+wait 1300
+pad PLUS MINUS
+wait 150
+pad
+wait 1500
+shot menu
+press DOWN 5
+press A
+game off
+settle
+ps5 off
+press R
+wait 200
+press A
+settle
+press LEFT
+press DOWN 2
+shot files
+press X
+shot actions
+press A
+settle
+wait 350
+press R
+wait 200
+shot transfer
+until is on the PS5
+wait 6000
+press R
+wait 4000
+shot console
+press PLUS

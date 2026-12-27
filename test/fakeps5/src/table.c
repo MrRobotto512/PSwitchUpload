@@ -2,6 +2,7 @@
  * a PS5 (drives, sensors), and the server settings a real helper uses. */
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -100,7 +101,8 @@ int __real_ava1_server_start(const ava1_server_cfg_t *cfg);
 int __wrap_ava1_server_start(const ava1_server_cfg_t *cfg);
 int __wrap_ava1_server_start(const ava1_server_cfg_t *cfg) {
     ava1_server_cfg_t c = *cfg;
-    snprintf(c.name, sizeof c.name, "PS5-Test");
+    const char *name = getenv("FAKEPS5_NAME");
+    snprintf(c.name, sizeof c.name, "%s", name ? name : "PS5-Test");
     c.caps |= AVA1_CAP_MGMT;
     c.on_pair_request = on_pair;
     c.log = on_log;
