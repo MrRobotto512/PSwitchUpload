@@ -28,7 +28,7 @@ elf2nro "$out/ps5upload.elf" "$here/dist/ps5upload.nro" --icon="$here/icon.jpg" 
 
 # The same program as a HOME Menu title, in the pieces make_nsp.py puts together.
 n=$here/dist/nsp
-rm -rf "$n"; mkdir -p "$n"
+mkdir -p "$n"
 elf2nso "$out/ps5upload.elf" "$n/main"
 npdmtool "$here/tools/title.json" "$n/main.npdm"
 build_romfs "$here/romfs" "$n/romfs.bin"

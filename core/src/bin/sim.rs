@@ -1,6 +1,6 @@
 //! The app without a Switch: reads a script, writes pictures. `sim <dir> <elf> <out> <font>...`
 //! Lines: `press A [n]`, `tap x y`, `hold x y`, `drag x y x2 y2`, `text words`, `notext`,
-//! `settle`, `wait ms`, `until text` (a dialog or a toast holding it), `code file`, `shot name`.
+//! `settle`, `wait ms`, `until text` (a dialog or a toast holding it), `code file`, `shown title` (that dialog is on the screen), `shot name`.
 #[cfg(not(target_os = "horizon"))]
 fn main() {
     use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, standin, view};
@@ -16,10 +16,13 @@ fn main() {
     let mut app = App::new(c, rx, std::env::var("LIGHT").is_ok(), bench.clone());
     let mut cv = Canvas::new(Fonts::new(fonts));
     let t0 = Instant::now();
+    // The dialog on the screen, which must be the one the app has open.
+    let on_screen = std::cell::RefCell::new(None);
     let step = |app: &mut App, cv: &mut Canvas, down: u32, touch: Option<(f32, f32)>| {
         let f = app.update(Input { down, touch, ms: t0.elapsed().as_millis() as u64 + 1000 });
         if f & DRAW != 0 {
             view::draw(app, cv);
+            *on_screen.borrow_mut() = app.dialog.as_ref().map(|d| d.title.clone());
         }
         std::thread::sleep(Duration::from_millis(8));
         f
@@ -103,6 +106,7 @@ fn main() {
                 let code: Vec<u8> = rest.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
                 assert!(ps5.as_ref().unwrap().seen.feedback.lock().unwrap().iter().any(|(k, b)| *k == 1 && b.windows(code.len()).any(|w| w == code)), "{line}");
             }
+            "shown" => assert_eq!(on_screen.borrow().as_deref(), Some(rest), "not on the screen: {line}"),
             "shot" => {
                 step(&mut app, &mut cv, 0, None);
                 std::fs::File::create(format!("{}/{rest}.png", a[3])).unwrap().write_all(&png(&cv.px)).unwrap();

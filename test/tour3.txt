@@ -48,6 +48,7 @@ shot 46-stats
 pad PLUS MINUS
 wait 150
 pad
+shown Remote Play
 press DOWN 5
 press A
 game off

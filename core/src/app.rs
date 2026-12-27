@@ -868,6 +868,8 @@ impl App {
     }
 
     fn game_menu(&mut self) {
+        // No key of the app's brought it, and the statistics may be on the screen already.
+        self.dirty = true;
         let stats = if self.saved_play.settings.stats { "Hide the statistics" } else { "Show the statistics" };
         self.menu("Remote Play", vec![
             choice("Back to the game", Then::Nothing),
