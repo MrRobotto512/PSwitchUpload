@@ -1,0 +1,76 @@
+wait 100
+press A
+settle
+shot 21-found
+press DOWN
+press DOWN
+press A
+text 300.1.1
+shot 22-bad-address
+press A
+text 127.0.0.1
+until six-digit
+shot 23-code
+press A
+text 12
+shot 24-short
+press A
+code /.x/state/code
+settle
+press R
+wait 200
+tap 900 160
+settle
+tap 900 253
+settle
+shot 25-touch-opened
+hold 900 160
+shot 26-hold
+tap 640 228
+settle
+until Copying
+tap 521 38
+wait 400
+shot 27-copying
+until on the SD card
+tap 414 38
+tap 200 207
+settle
+tap 966 690
+settle
+press DOWN
+press X
+press UP
+press A
+shot 28-system
+press B
+press DOWN
+press UP
+press DOWN 7
+press X
+shot 29-file-menu
+press DOWN
+press A
+text bad:name
+shot 30-bad-name
+press A
+press X
+press DOWN
+press A
+text renamed.pkg
+settle
+shot 31-renamed
+press LEFT
+press RIGHT
+press B
+settle
+drag 900 600 900 250
+shot 32-dragged
+press R
+press R
+wait 300
+shot 33-console
+press DOWN
+press A
+wait 100
+shot 34-home-again

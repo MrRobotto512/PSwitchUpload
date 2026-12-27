@@ -1,0 +1,84 @@
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+shot 41-play
+press DOWN 3
+press A
+press DOWN 5
+press A
+shot 42-settings
+press LEFT
+press UP 5
+press LEFT
+press UP 3
+press A
+until Turn on Remote Play
+shot 43-turn-on
+press A
+game on
+wait 1300
+pad B
+wait 100
+pad
+wait 200
+pressed 80 88 ff
+shot 44-game
+pad PLUS MINUS
+wait 150
+pad
+shot 45-menu
+press DOWN
+press A
+wait 400
+pressed 80 ae
+pad PLUS MINUS
+wait 150
+pad
+press DOWN 4
+press A
+wait 1200
+shot 46-stats
+pad PLUS MINUS
+wait 150
+pad
+press DOWN 5
+press A
+game off
+settle
+ps5 off
+press DOWN 11
+shot 47-back
+press R 3
+press DOWN
+press A
+wait 100
+press A
+shot 48-home-menu
+ps5 asleep passcode=1234 quit=200
+press A
+until still finishing
+shot 49-waiting
+until Waking
+shot 50-waking
+until Passcode
+press A
+text 99
+shot 51-short-passcode
+press A
+text 9999
+until not right
+press A
+text 1234
+game on
+game off
+until Remote Play ended
+shot 52-ended
+press A
+press PLUS

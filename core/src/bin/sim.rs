@@ -1,0 +1,174 @@
+//! The app without a Switch: reads a script, writes pictures. `sim <dir> <elf> <out> <font>...`
+//! Lines: `press A [n]`, `tap x y`, `hold x y`, `drag x y x2 y2`, `text words`, `notext`,
+//! `settle`, `wait ms`, `until text` (a dialog or a toast holding it), `code file`, `shot name`.
+#[cfg(not(target_os = "horizon"))]
+fn main() {
+    use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, standin, view};
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let a: Vec<String> = std::env::args().collect();
+    let port: u16 = std::env::var("PS5NX_PORT").map_or(9120, |p| p.parse().unwrap());
+    let cfg = Config { dir: a[1].clone().into(), elf: a[2].clone().into(), name: "Nintendo Switch".into(), helper_port: port, loader_port: port + 2 };
+    let fonts = a[4..].iter().map(|f| &*std::fs::read(f).unwrap().leak()).collect();
+    let (c, rx) = Client::new(cfg).unwrap();
+    let bench = standin::Bench::new(10_000, 60);
+    let mut ps5: Option<standin::Console> = None;
+    let mut app = App::new(c, rx, std::env::var("LIGHT").is_ok(), bench.clone());
+    let mut cv = Canvas::new(Fonts::new(fonts));
+    let t0 = Instant::now();
+    let step = |app: &mut App, cv: &mut Canvas, down: u32, touch: Option<(f32, f32)>| {
+        let f = app.update(Input { down, touch, ms: t0.elapsed().as_millis() as u64 + 1000 });
+        if f & DRAW != 0 {
+            view::draw(app, cv);
+        }
+        std::thread::sleep(Duration::from_millis(8));
+        f
+    };
+    let keys = [("A", key::A), ("B", key::B), ("X", key::X), ("Y", key::Y), ("L", key::L), ("R", key::R), ("ZL", key::ZL), ("ZR", key::ZR), ("UP", key::UP), ("DOWN", key::DOWN), ("LEFT", key::LEFT), ("RIGHT", key::RIGHT), ("PLUS", key::PLUS), ("MINUS", key::MINUS)];
+    let mut quit = false;
+    for line in std::io::stdin().lines().map(Result::unwrap) {
+        let (op, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+        match op {
+            "" | "#" => {}
+            "press" => {
+                let k = keys.iter().find(|k| Some(k.0) == rest.split(' ').next()).expect("a key").1;
+                for _ in 0..n.first().map_or(1, |n| *n as u32) {
+                    quit |= step(&mut app, &mut cv, k, None) & QUIT != 0;
+                }
+            }
+            "tap" | "hold" => {
+                let end = Instant::now() + Duration::from_millis(if op == "tap" { 40 } else { 700 });
+                while Instant::now() < end {
+                    step(&mut app, &mut cv, 0, Some((n[0], n[1])));
+                }
+                step(&mut app, &mut cv, 0, None);
+            }
+            "drag" => {
+                for i in 0..=20 {
+                    let f = i as f32 / 20.0;
+                    step(&mut app, &mut cv, 0, Some((n[0] + (n[2] - n[0]) * f, n[1] + (n[3] - n[1]) * f)));
+                }
+                step(&mut app, &mut cv, 0, None);
+            }
+            "text" | "notext" | "code" => {
+                step(&mut app, &mut cv, 0, None);
+                let k = app.keyboard().unwrap_or_else(|| panic!("no keyboard was asked for: {line}"));
+                eprintln!("keyboard: {} [{}] kind {} max {}", k.title, k.initial, k.kind, k.max);
+                app.typed(match op {
+                    "text" => Some(rest.to_string()),
+                    "code" => Some(std::fs::read_to_string(rest).unwrap()),
+                    _ => None,
+                });
+            }
+            "wait" => {
+                let end = Instant::now() + Duration::from_millis(n[0] as u64);
+                while Instant::now() < end {
+                    step(&mut app, &mut cv, 0, None);
+                }
+            }
+            "settle" | "until" => {
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    let shown = app.dialog.iter().map(|d| format!("{} {}", d.title, d.text)).chain(app.toast.iter().map(|t| t.0.clone())).collect::<Vec<_>>().join(" ");
+                    if if op == "settle" { app.idle() } else { shown.contains(rest) } {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "never came: {line}; showing: {shown}");
+                }
+            }
+            // A PS5 with Remote Play: `ps5 [asleep] [passcode=1234] [quit=300]`, `ps5 off`.
+            "ps5" => {
+                ps5 = None;
+                let get = |k: &str| rest.split(' ').find_map(|w| w.strip_prefix(k)).map(String::from);
+                let o = standin::Options { asleep: rest.contains("asleep"), passcode: get("passcode="), quit_after: get("quit=").map(|n| n.parse().unwrap()), ..Default::default() };
+                if rest != "off" {
+                    ps5 = Some(standin::Console::start("127.0.0.1", o));
+                }
+            }
+            // Holds buttons on the controller as the game sees it.
+            "pad" => {
+                let b = rest.split(' ').filter_map(|w| keys.iter().find(|k| k.0 == w)).fold(0, |n, k| n | k.1);
+                *bench.pad.lock().unwrap() = Pad { buttons: b, ..Default::default() };
+            }
+            "game" => {
+                let end = Instant::now() + Duration::from_secs(25);
+                while app.in_game() != (rest == "on") {
+                    step(&mut app, &mut cv, 0, None);
+                    assert!(Instant::now() < end, "never came: {line}; showing: {:?}", app.dialog.as_ref().map(|d| (&d.title, &d.text)));
+                }
+            }
+            "pressed" => {
+                let code: Vec<u8> = rest.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+                assert!(ps5.as_ref().unwrap().seen.feedback.lock().unwrap().iter().any(|(k, b)| *k == 1 && b.windows(code.len()).any(|w| w == code)), "{line}");
+            }
+            "shot" => {
+                step(&mut app, &mut cv, 0, None);
+                std::fs::File::create(format!("{}/{rest}.png", a[3])).unwrap().write_all(&png(&cv.px)).unwrap();
+            }
+            "time" => {
+                let t = Instant::now();
+                for _ in 0..100 {
+                    view::draw(&mut app, &mut cv);
+                }
+                eprintln!("a picture takes {:?}", t.elapsed() / 100);
+            }
+            _ => panic!("what is {line}?"),
+        }
+    }
+    eprintln!("quit asked: {quit}");
+    assert!(bench.damaged.lock().unwrap().is_empty(), "{:?}", bench.damaged);
+    app.close();
+
+    fn png(px: &[u32]) -> Vec<u8> {
+        let crc = |d: &[u8]| {
+            !d.iter().fold(!0u32, |mut c, b| {
+                c ^= u32::from(*b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+                }
+                c
+            })
+        };
+        let mut raw = Vec::new();
+        for row in px.chunks(W) {
+            raw.push(0);
+            row.iter().for_each(|p| {
+                // Over the game: a grey-green game shows through.
+                let (b, a) = (p.to_le_bytes(), 255 - (p >> 24));
+                raw.extend([(b[0], 70), (b[1], 110), (b[2], 90)].map(|(c, g): (u8, u32)| c + (g * a / 255) as u8));
+            });
+        }
+        // Stored blocks: no compression needed for a test picture.
+        let mut z = vec![0x78, 1];
+        let mut it = raw.chunks(65535).peekable();
+        while let Some(b) = it.next() {
+            z.push(u8::from(it.peek().is_none()));
+            z.extend_from_slice(&(b.len() as u16).to_le_bytes());
+            z.extend_from_slice(&(!(b.len() as u16)).to_le_bytes());
+            z.extend_from_slice(b);
+        }
+        let (mut s1, mut s2) = (1u32, 0u32);
+        for b in &raw {
+            s1 = (s1 + u32::from(*b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        z.extend_from_slice(&(s2 << 16 | s1).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&(W as u32).to_be_bytes());
+        ihdr.extend_from_slice(&(H as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        for (k, d) in [(b"IHDR", &ihdr), (b"IDAT", &z), (b"IEND", &Vec::new())] {
+            out.extend_from_slice(&(d.len() as u32).to_be_bytes());
+            let mut b = k.to_vec();
+            b.extend_from_slice(d);
+            out.extend_from_slice(&b);
+            out.extend_from_slice(&crc(&b).to_be_bytes());
+        }
+        out
+    }
+}
+#[cfg(target_os = "horizon")]
+fn main() {}

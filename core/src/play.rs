@@ -1,0 +1,956 @@
+//! Remote Play on the Switch: runs ps5upload's stream engine (`rp_stream`) and stands between it
+//! and the Switch's decoder, speakers and controllers (`shim/video.c`, `shim/audio.c`, `shim/pad.c`).
+//!
+//! Threads: the engine (network and controller), the decoder, the sound. The drawing thread only
+//! shows the newest decoded picture.
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::app::key;
+use crate::rp_regist::PairResult;
+use crate::rp_session::SessionCreds;
+use crate::rp_stream::feedback::{MotionSample, TOUCHPAD_H, TOUCHPAD_W};
+use crate::rp_stream::{self, button, guard, AudioHeader, Codec, ControllerState, LiveStats, Passcode, Progress, StreamConfig, StreamSink};
+
+// ---- what is kept on the SD card
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub p1080: bool,
+    pub fps30: bool,
+    pub mbps: u32,
+    pub hevc: bool,
+    /// A is Cross and B is Circle, instead of each button by its place.
+    pub by_label: bool,
+    pub rumble: bool,
+    pub motion: bool,
+    pub stats: bool,
+    /// Copies every picture instead of showing the decoder's memory.
+    pub compatible: bool,
+}
+
+pub const RATES: [u32; 6] = [5, 8, 10, 15, 20, 30];
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { p1080: false, fps30: false, mbps: 10, hevc: false, by_label: false, rumble: true, motion: true, stats: false, compatible: false }
+    }
+}
+
+impl Settings {
+    fn stream(&self) -> StreamConfig {
+        let (width, height) = if self.p1080 { (1920, 1080) } else { (1280, 720) };
+        StreamConfig {
+            width,
+            height,
+            fps: if self.fps30 { 30 } else { 60 },
+            bitrate_kbps: self.mbps.clamp(2, 50) * 1000,
+            codec: if self.hevc { Codec::H265 } else { Codec::H264 },
+            wake: true,
+            mic: false,
+            dualsense: false,
+            keyboard: false,
+        }
+    }
+}
+
+/// What the PS5 gave this Switch when it was paired for Remote Play.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keys {
+    pub host: String,
+    pub name: String,
+    pub mac: String,
+    pub(crate) regist_key: String,
+    pub(crate) rp_key: String,
+}
+
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Keys({})", self.host)
+    }
+}
+
+impl Keys {
+    pub fn new(host: &str, p: PairResult) -> Self {
+        Keys { host: host.into(), name: p.nickname, mac: p.mac.to_ascii_uppercase(), regist_key: p.regist_key, rp_key: p.rp_key }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub settings: Settings,
+    pub consoles: Vec<Keys>,
+}
+
+impl Saved {
+    fn file(dir: &Path) -> PathBuf {
+        dir.join("remoteplay.json")
+    }
+    pub fn load(dir: &Path) -> Self {
+        crate::client::read_json(&Self::file(dir)).unwrap_or_default()
+    }
+    pub fn save(&self, dir: &Path) {
+        if let Err(e) = crate::client::write_json(&Self::file(dir), self) {
+            crate::sys::log(&format!("saving the Remote Play settings: {e}"));
+        }
+    }
+    pub fn keys(&self, host: &str) -> Option<&Keys> {
+        self.consoles.iter().find(|k| k.host == host)
+    }
+    pub fn put(&mut self, k: Keys) {
+        self.consoles.retain(|o| o.host != k.host && (k.mac.is_empty() || o.mac != k.mac));
+        self.consoles.push(k);
+    }
+    /// The console with network id `mac` answers at `host` now (routers hand out new addresses):
+    /// where it was before.
+    pub fn moved(&mut self, mac: &str, host: &str) -> Option<String> {
+        let i = self.consoles.iter().position(|k| !mac.is_empty() && k.mac.eq_ignore_ascii_case(mac) && k.host != host)?;
+        let k = self.consoles.remove(i);
+        self.put(Keys { host: host.into(), ..k.clone() });
+        Some(k.host)
+    }
+}
+
+// ---- the Switch's side
+
+/// The controllers and the touchscreen, as `ps5nx_pad_t`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pad {
+    /// `app::key` bits (the directions are the + pad's only), and the sticks pressed.
+    pub buttons: u32,
+    /// Right and up positive.
+    pub lx: i32,
+    pub ly: i32,
+    pub rx: i32,
+    pub ry: i32,
+    /// Fingers on the screen; the first one, in 1280 x 720.
+    pub touches: u32,
+    pub tx: i32,
+    pub ty: i32,
+    /// Turns per second and g, in the Switch's axes; `motion` says whether there is a sensor.
+    pub motion: u32,
+    pub gyro: [f32; 3],
+    pub accel: [f32; 3],
+}
+pub const LSTICK: u32 = 0x4000;
+pub const RSTICK: u32 = 0x8000;
+
+/// Where pictures and sound go, and where the buttons come from.
+pub trait Machine: Send + Sync {
+    /// A decoder for a picture of this size. False: there is none.
+    fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool;
+    /// One access unit: how many pictures came out, or an error.
+    fn video(&self, au: &[u8]) -> Result<u32, i32>;
+    fn video_close(&self);
+    fn audio_open(&self, rate: u32, channels: u32, frame: u32) -> bool;
+    /// Plays one Opus packet, or fills in for a lost one.
+    fn audio(&self, packet: Option<&[u8]>);
+    /// How many frames are waiting to be heard.
+    fn audio_queued(&self) -> u32;
+    fn audio_close(&self);
+    fn pad(&self) -> Pad;
+    fn rumble(&self, strong: u8, weak: u8);
+    /// This thread must not wait behind others.
+    fn urgent(&self) {}
+}
+
+// ---- the controller
+
+/// − and + pressed together open the stream's menu, so each alone is held back a moment.
+const TOGETHER_MS: u64 = 80;
+
+#[derive(Default, PartialEq)]
+enum Pair {
+    #[default]
+    Up,
+    One(u64, u32),
+    Through,
+    Menu,
+}
+
+pub struct Mapper {
+    by_label: bool,
+    motion: bool,
+    pair: Pair,
+    /// The finger: where and when it came down, and where it is.
+    finger: Option<([i32; 2], u64, [i32; 2])>,
+    /// Nothing is passed on until every button is up.
+    muted: bool,
+    /// Buttons pressed from the menu: which, and until when.
+    held: Option<(u32, u64)>,
+    last: ControllerState,
+    last_ms: u64,
+}
+
+impl Mapper {
+    pub fn new(s: &Settings) -> Self {
+        Mapper { by_label: s.by_label, motion: s.motion, pair: Pair::Up, finger: None, muted: true, held: None, last: ControllerState::default(), last_ms: 0 }
+    }
+
+    /// The states to send now, oldest first, and whether the menu was asked for.
+    pub fn feed(&mut self, p: &Pad, ms: u64, us: u32, menu_open: bool, press: impl FnOnce() -> Option<(u32, u64)>) -> (Vec<ControllerState>, bool) {
+        let mut out = Vec::new();
+        let mut ask = false;
+        if self.held.is_none() {
+            self.held = press().map(|(b, len)| (b, ms + len));
+        }
+        if self.held.is_some_and(|(_, until)| ms >= until) {
+            self.held = None;
+        }
+        let both = p.buttons & (key::PLUS | key::MINUS);
+        if menu_open {
+            self.muted = true;
+        } else if self.muted && p.buttons == 0 && p.touches == 0 {
+            self.muted = false;
+        }
+        let mut s = ControllerState::default();
+        if self.muted {
+            (self.pair, self.finger) = (Pair::Up, None);
+        } else {
+            s = self.sticks_and_buttons(p);
+            let bits = |b: u32| if b & key::PLUS != 0 { button::OPTIONS } else { 0 } | if b & key::MINUS != 0 { button::TOUCHPAD } else { 0 };
+            let two = both == key::PLUS | key::MINUS;
+            match self.pair {
+                Pair::Menu if both == 0 => self.pair = Pair::Up,
+                Pair::Menu => {}
+                _ if two => {
+                    self.pair = Pair::Menu;
+                    ask = true;
+                }
+                Pair::Up if both != 0 => self.pair = Pair::One(ms, both),
+                Pair::One(_, b) if both == 0 => {
+                    // A quick press: down and up again; the pacer makes it long enough.
+                    out.push(ControllerState { buttons: s.buttons | bits(b), ..s });
+                    self.pair = Pair::Up;
+                }
+                Pair::One(t, _) if ms >= t + TOGETHER_MS => self.pair = Pair::Through,
+                Pair::Through if both == 0 => self.pair = Pair::Up,
+                _ => {}
+            }
+            if self.pair == Pair::Through {
+                s.buttons |= bits(both);
+            }
+            self.touch(p, ms, &mut s, &mut out);
+        }
+        if let Some((b, _)) = self.held {
+            s.buttons |= b;
+        }
+        if self.motion && p.motion != 0 {
+            let g = |v: f32| (v * std::f32::consts::TAU * 1000.0) as i32;
+            let a = |v: f32| (v * 1000.0) as i32;
+            s.motion = Some(MotionSample { gyro: [g(p.gyro[0]), g(p.gyro[2]), g(-p.gyro[1])], accel: [a(-p.accel[0]), a(-p.accel[2]), a(p.accel[1])], t: us });
+        }
+        // Movement alone goes out at 200 Hz at most; anything else at once.
+        let still = |s: &ControllerState| ControllerState { motion: None, ..*s };
+        if !out.is_empty() || still(&s) != still(&self.last) || (s.motion.is_some() && ms >= self.last_ms + 5) {
+            for o in &mut out {
+                o.motion = s.motion;
+            }
+            out.push(s);
+            (self.last, self.last_ms) = (s, ms);
+        }
+        (out, ask)
+    }
+
+    fn sticks_and_buttons(&self, p: &Pad) -> ControllerState {
+        let (a, b, x, y) = if self.by_label {
+            (button::CROSS, button::CIRCLE, button::SQUARE, button::TRIANGLE)
+        } else {
+            (button::CIRCLE, button::CROSS, button::TRIANGLE, button::SQUARE)
+        };
+        let map = [
+            (key::A, a), (key::B, b), (key::X, x), (key::Y, y), (key::L, button::L1), (key::R, button::R1),
+            (key::UP, button::DPAD_UP), (key::DOWN, button::DPAD_DOWN), (key::LEFT, button::DPAD_LEFT), (key::RIGHT, button::DPAD_RIGHT),
+            (LSTICK, button::L3), (RSTICK, button::R3),
+        ];
+        let v = |v: i32| v.clamp(-32767, 32767) as i16;
+        let trigger = |k: u32| if p.buttons & k != 0 { 255 } else { 0 };
+        ControllerState {
+            buttons: map.iter().filter(|(k, _)| p.buttons & k != 0).fold(0, |n, (_, to)| n | to),
+            l2: trigger(key::ZL),
+            r2: trigger(key::ZR),
+            lx: v(p.lx),
+            ly: v(-p.ly),
+            rx: v(p.rx),
+            ry: v(-p.ry),
+            ..Default::default()
+        }
+    }
+
+    /// The touchscreen is the touchpad; a short tap clicks it there.
+    fn touch(&mut self, p: &Pad, ms: u64, s: &mut ControllerState, out: &mut Vec<ControllerState>) {
+        let place = |[x, y]: [i32; 2]| {
+            let f = |v: i32, from: i32, to: u16| (v.clamp(0, from - 1) * i32::from(to) / from) as u16;
+            [f(x, 1280, TOUCHPAD_W), f(y, 720, TOUCHPAD_H)]
+        };
+        if p.touches > 0 {
+            let at = [p.tx, p.ty];
+            let (from, since, _) = self.finger.unwrap_or((at, ms, at));
+            self.finger = Some((from, since, at));
+            s.touch = Some(place(at));
+        } else if let Some((from, since, at)) = self.finger.take() {
+            let moved = (from[0] - at[0]).abs().max((from[1] - at[1]).abs());
+            if ms < since + 250 && moved < 24 {
+                out.push(ControllerState { buttons: s.buttons | button::TOUCHPAD, touch: Some(place(at)), ..*s });
+            }
+        }
+    }
+}
+
+// ---- sound
+
+/// Puts sound frames in order and evens out how they arrive.
+#[derive(Default)]
+pub struct Jitter {
+    buf: BTreeMap<i64, Vec<u8>>,
+    /// The next frame to be heard, once enough are here.
+    next: Option<i64>,
+    newest: i64,
+    dry: u32,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Sound {
+    Frame(Vec<u8>),
+    Lost,
+    Nothing,
+}
+
+impl Jitter {
+    /// Frames kept before anything is heard.
+    const START: usize = 3;
+    /// Further behind than this, the oldest are skipped.
+    const MOST: i64 = 10;
+
+    pub fn push(&mut self, idx: u16, data: Vec<u8>) {
+        let full = if self.buf.is_empty() && self.next.is_none() {
+            i64::from(idx) + 0x10000
+        } else {
+            self.newest + i64::from(idx.wrapping_sub(self.newest as u16) as i16)
+        };
+        if self.next.is_some_and(|n| full < n) {
+            return;
+        }
+        self.newest = self.newest.max(full);
+        if self.buf.is_empty() && self.next.is_none() {
+            self.newest = full;
+        }
+        self.buf.insert(full, data);
+    }
+
+    pub fn pull(&mut self) -> Sound {
+        let Some(mut next) = self.next else {
+            if self.buf.len() < Self::START {
+                return Sound::Nothing;
+            }
+            self.next = self.buf.keys().next().copied();
+            self.dry = 0;
+            return self.pull();
+        };
+        if self.newest - next > Self::MOST {
+            next = self.newest - Self::START as i64;
+            self.buf = self.buf.split_off(&next);
+        }
+        if let Some(d) = self.buf.remove(&next) {
+            (self.next, self.dry) = (Some(next + 1), 0);
+            return Sound::Frame(d);
+        }
+        if !self.buf.is_empty() {
+            self.next = Some(next + 1);
+            return Sound::Lost;
+        }
+        // Late rather than lost: fill in for a moment, then start over.
+        self.next = Some(next);
+        self.dry += 1;
+        if self.dry > 3 {
+            self.next = None;
+            return Sound::Nothing;
+        }
+        Sound::Lost
+    }
+}
+
+// ---- one stream
+
+#[derive(Debug, Clone)]
+pub enum PlayEvent {
+    /// What it is doing until the picture comes.
+    Step(String),
+    /// The PS5 asks for its user's passcode; `true`: the last one was wrong.
+    Passcode(bool),
+    /// The first picture is ready.
+    Picture,
+    Stats(String),
+    /// It is over; with a text when it was not the person's wish.
+    Ended(Option<String>),
+}
+
+/// Pictures waiting for the decoder: more means it cannot keep up.
+const MOST_QUEUED: usize = 5;
+
+#[derive(Default)]
+struct Pictures {
+    open: Option<(Vec<u8>, u32, u32)>,
+    units: VecDeque<Vec<u8>>,
+}
+
+struct Shared {
+    set: Settings,
+    machine: Arc<dyn Machine>,
+    tell: Box<dyn Fn(PlayEvent) + Send + Sync>,
+    stop: AtomicBool,
+    /// The engine is done: the decoder and the sound end.
+    over: AtomicBool,
+    menu: AtomicBool,
+    menu_asked: AtomicBool,
+    want_key: AtomicBool,
+    video: Mutex<Pictures>,
+    video_came: Condvar,
+    sound: Mutex<(Jitter, Option<AudioHeader>)>,
+    press: Mutex<VecDeque<(u32, u64)>>,
+    passcode: Mutex<Option<Passcode>>,
+    /// Pictures decoded, and skipped because the decoder was behind.
+    shown: AtomicU64,
+    skipped: AtomicU64,
+    decode_us: AtomicU32,
+    failed: Mutex<Option<String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Play {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Play {
+    pub fn start(keys: &Keys, set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
+        let creds = SessionCreds::from_hex(&keys.regist_key, &keys.rp_key).map_err(|_| "The saved keys for this PS5 are damaged. Connect to it and choose “Pair again” under Play.".to_string())?;
+        let shared = Arc::new(Shared {
+            set,
+            machine,
+            tell: Box::new(tell),
+            stop: AtomicBool::new(false),
+            over: AtomicBool::new(false),
+            menu: AtomicBool::new(false),
+            menu_asked: AtomicBool::new(false),
+            want_key: AtomicBool::new(false),
+            video: Mutex::default(),
+            video_came: Condvar::new(),
+            sound: Mutex::default(),
+            press: Mutex::default(),
+            passcode: Mutex::default(),
+            shown: AtomicU64::new(0),
+            skipped: AtomicU64::new(0),
+            decode_us: AtomicU32::new(0),
+            failed: Mutex::default(),
+        });
+        let (s, host) = (shared.clone(), keys.host.clone());
+        let thread = spawn("rp-stream", move || run(&s, &host, &creds)).map_err(|e| format!("The Switch could not start another thread ({e})."))?;
+        Ok(Play { shared, thread: Some(thread) })
+    }
+
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Relaxed);
+    }
+    /// While the menu is open the PS5 gets no buttons.
+    pub fn menu(&self, open: bool) {
+        self.shared.menu.store(open, Relaxed);
+    }
+    pub fn menu_asked(&self) -> bool {
+        self.shared.menu_asked.swap(false, Relaxed)
+    }
+    /// Presses a button for the person.
+    pub fn press(&self, b: u32, ms: u64) {
+        lock(&self.shared.press).push_back((b, ms));
+    }
+    /// `None`: they closed the keyboard.
+    pub fn passcode(&self, p: Option<String>) {
+        *lock(&self.shared.passcode) = Some(match p {
+            Some(p) if rp_stream::valid_passcode(&p) => Passcode::Digits(p),
+            _ => Passcode::Cancel,
+        });
+    }
+}
+
+impl Drop for Play {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(name.into()).stack_size(1 << 20).spawn(f)
+}
+
+/// How long to leave the console alone before asking again, and what to say meanwhile.
+fn come_back(e: &anyhow::Error) -> Option<(Duration, &'static str)> {
+    if let Some(guard::InitClosed { wait, .. }) = e.downcast_ref() {
+        return Some((*wait, "The PS5 is not ready for Remote Play yet"));
+    }
+    match e.downcast_ref()? {
+        guard::NotReady::Busy(d) => Some((*d, "The PS5 is still finishing the last session")),
+        guard::NotReady::InUse(d) => Some((*d, "Remote Play on the PS5 is in use by another device, or by a session that is still finishing")),
+        _ => None,
+    }
+}
+
+fn explain(e: &anyhow::Error) -> String {
+    match e.downcast_ref() {
+        Some(guard::NotReady::Unreachable) => {
+            return "The PS5 does not answer on the network. Check that it is on or in rest mode, on the same network, and that Remote Play is on in its settings. In rest mode it answers only when staying connected to the internet and turning on from the network are allowed under Settings > System > Power Saving. If its address changed, choose “Find a PS5 on the network” once.".into();
+        }
+        Some(guard::NotReady::InUse(_)) => return "Remote Play on the PS5 is in use by another device. End it there, or restart the PS5, then try again.".into(),
+        _ => {}
+    }
+    let t = format!("{e:#}");
+    for (part, say) in [
+        (rp_stream::PASSCODE_CANCELLED, "The PS5 needs its passcode to start Remote Play."),
+        (rp_stream::PASSCODE_TOO_MANY, "The passcode was wrong too often."),
+        ("80108b", "The PS5 refused this Switch. Connect to the PS5 and choose “Pair again” under Play."),
+        ("HTTP 403", "The PS5 refused this Switch. Connect to the PS5 and choose “Pair again” under Play."),
+    ] {
+        if t.contains(part) {
+            return format!("{say}\n({t})");
+        }
+    }
+    sentence(&t)
+}
+
+/// An error of the engine's as a sentence.
+pub fn sentence(t: &str) -> String {
+    let mut c = t.trim().chars();
+    let first = c.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+    format!("{first}{}.", c.as_str().trim_end_matches('.'))
+}
+
+fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
+    s.machine.urgent();
+    let (v, a) = (s.clone(), s.clone());
+    let helpers = [spawn("rp-video", move || decode(&v)), spawn("rp-audio", move || listen(&a))];
+    let mut waits = 0;
+    let text = loop {
+        (s.tell)(PlayEvent::Step("Asking the PS5".into()));
+        let mut sink = Sink { s, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0) };
+        let r = rp_stream::run_stream(host, creds, s.set.stream(), Duration::from_secs(48 * 3600), &mut sink);
+        s.machine.rumble(0, 0);
+        if s.stop.load(Relaxed) {
+            break None;
+        }
+        if let Some(f) = lock(&s.failed).take() {
+            break Some(f);
+        }
+        match r {
+            Ok(r) => {
+                crate::sys::log(&format!("Remote Play ended by the PS5: {r:?}"));
+                break Some(match r.disconnect_reason.as_deref() {
+                    Some("Server shutting down") => "The PS5 ended Remote Play: it is going into rest mode, or someone took over at the console or on another device.".into(),
+                    Some(r) if !r.is_empty() => format!("The PS5 ended Remote Play ({r})."),
+                    _ => "The PS5 ended Remote Play.".into(),
+                });
+            }
+            Err(e) => {
+                crate::sys::log(&format!("Remote Play: {e:#}"));
+                let Some((wait, why)) = come_back(&e).filter(|_| waits < 4) else { break Some(explain(&e)) };
+                waits += 1;
+                let end = Instant::now() + wait + Duration::from_millis(300);
+                while Instant::now() < end && !s.stop.load(Relaxed) {
+                    (s.tell)(PlayEvent::Step(format!("{why}. Trying again in {} s.", (end - Instant::now()).as_secs() + 1)));
+                    std::thread::sleep(Duration::from_millis(500).min(end.saturating_duration_since(Instant::now())));
+                }
+                if s.stop.load(Relaxed) {
+                    break None;
+                }
+            }
+        }
+    };
+    s.over.store(true, Relaxed);
+    s.video_came.notify_all();
+    for h in helpers.into_iter().flatten() {
+        let _ = h.join();
+    }
+    (s.tell)(PlayEvent::Ended(text));
+}
+
+struct Sink<'a> {
+    s: &'a Arc<Shared>,
+    map: Mapper,
+    queue: VecDeque<ControllerState>,
+    began: Instant,
+    polled: Option<Instant>,
+    size: (u32, u32),
+    rumble: (u8, u8),
+}
+
+impl StreamSink for Sink<'_> {
+    fn progress(&mut self, p: Progress) {
+        let step = |t: &str| (self.s.tell)(PlayEvent::Step(t.into()));
+        match p {
+            Progress::Waking => step("Waking the PS5. This takes about 20 seconds."),
+            Progress::Nonce => step("Opening the session"),
+            Progress::TakionConnected => step("Starting the stream"),
+            Progress::StreamInfo(r) => {
+                crate::sys::log(&format!("Remote Play: the PS5 streams {r:?}, asked with {:?}", self.s.set));
+                self.size = r.first().copied().unwrap_or((1280, 720));
+                step("Waiting for the picture");
+            }
+            Progress::FirstFrame(n) => crate::sys::log(&format!("Remote Play: first frame, {n} bytes")),
+            Progress::Stats(l) => self.stats(l),
+            Progress::SessionId | Progress::Bang => {}
+        }
+    }
+
+    fn video(&mut self, au: &[u8], header: bool) -> bool {
+        if header {
+            let mut v = lock(&self.s.video);
+            v.units.clear();
+            v.open = Some((au.to_vec(), self.size.0, self.size.1));
+            self.s.video_came.notify_one();
+            return true;
+        }
+        let mut v = lock(&self.s.video);
+        if v.units.len() >= MOST_QUEUED {
+            // Too slow for a moment: skip to a whole picture rather than fall behind.
+            self.s.skipped.fetch_add(v.units.len() as u64, Relaxed);
+            v.units.clear();
+            self.s.want_key.store(true, Relaxed);
+        }
+        if self.s.want_key.load(Relaxed) {
+            if !is_key(au, self.s.set.hevc) {
+                self.s.skipped.fetch_add(1, Relaxed);
+                return true;
+            }
+            self.s.want_key.store(false, Relaxed);
+        }
+        v.units.push_back(au.to_vec());
+        self.s.video_came.notify_one();
+        lock(&self.s.failed).is_none()
+    }
+
+    fn audio(&mut self, f: &[u8], header: bool) -> bool {
+        let mut a = lock(&self.s.sound);
+        if header {
+            a.1 = AudioHeader::parse(f);
+        } else if f.len() > 2 {
+            a.0.push(u16::from_be_bytes([f[0], f[1]]), f[2..].to_vec());
+        }
+        true
+    }
+
+    fn input(&mut self) -> Option<ControllerState> {
+        let now = Instant::now();
+        if self.polled.is_none_or(|t| now - t >= Duration::from_millis(2)) {
+            self.polled = Some(now);
+            let t = now - self.began;
+            let s = self.s;
+            let (states, ask) = self.map.feed(&s.machine.pad(), t.as_millis() as u64, t.as_micros() as u32, s.menu.load(Relaxed), || lock(&s.press).pop_front());
+            self.queue.extend(states);
+            if ask {
+                // Closed to the PS5 from this moment, not only once the menu is drawn.
+                s.menu.store(true, Relaxed);
+                s.menu_asked.store(true, Relaxed);
+            }
+        }
+        self.queue.pop_front()
+    }
+
+    fn rumble(&mut self, l: u8, r: u8) {
+        if self.s.set.rumble && self.rumble != (l, r) {
+            self.rumble = (l, r);
+            self.s.machine.rumble(l, r);
+        }
+    }
+    fn stopped(&mut self) -> bool {
+        self.s.stop.load(Relaxed)
+    }
+    fn wants_keyframe(&mut self) -> bool {
+        self.s.want_key.load(Relaxed)
+    }
+    fn passcode_needed(&mut self, retry: bool) {
+        *lock(&self.s.passcode) = None;
+        (self.s.tell)(PlayEvent::Passcode(retry));
+    }
+    fn passcode(&mut self) -> Option<Passcode> {
+        lock(&self.s.passcode).take()
+    }
+}
+
+impl Sink<'_> {
+    fn stats(&self, l: LiveStats) {
+        let (shown, skipped) = (self.s.shown.swap(0, Relaxed), self.s.skipped.swap(0, Relaxed));
+        let loss = if l.units == 0 { 0.0 } else { l.units_lost as f64 * 100.0 / l.units as f64 };
+        let text = format!(
+            "{}x{}  {shown} fps  {:.1} Mbps  loss {loss:.1}%  lost {}  skipped {skipped}  decode {:.1} ms  ping {}",
+            self.size.0,
+            self.size.1,
+            l.video_bytes as f64 * 8.0 / 1e6,
+            l.frames_lost,
+            f64::from(self.s.decode_us.load(Relaxed)) / 1000.0,
+            l.console_rtt_ms.map_or("?".into(), |v| format!("{v:.0} ms")),
+        );
+        // Every 10 s, and whenever something is wrong.
+        let s = self.began.elapsed().as_secs();
+        if s % 10 == 0 || l.frames_lost > 0 || skipped > 0 {
+            crate::sys::log(&format!("Remote Play: {text}"));
+        }
+        (self.s.tell)(PlayEvent::Stats(text));
+    }
+}
+
+/// Whether an access unit can be decoded without the ones before it.
+pub fn is_key(au: &[u8], hevc: bool) -> bool {
+    let mut i = 0;
+    while i + 3 < au.len() {
+        if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 {
+            let n = au[i + 3];
+            match hevc {
+                false if n & 0x1f == 5 => return true,
+                false if n & 0x1f == 1 => return false,
+                true if (16..=21).contains(&(n >> 1 & 0x3f)) => return true,
+                true if n >> 1 & 0x3f < 16 => return false,
+                _ => {}
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// The decoder's thread.
+fn decode(s: &Shared) {
+    s.machine.urgent();
+    let mut opened = false;
+    let mut header = Vec::new();
+    let mut since: Option<Instant> = None;
+    let (mut any, mut errors) = (false, 0u32);
+    loop {
+        let mut v = lock(&s.video);
+        while v.open.is_none() && v.units.is_empty() && !s.over.load(Relaxed) {
+            v = s.video_came.wait_timeout(v, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        if s.over.load(Relaxed) {
+            break;
+        }
+        if let Some((h, w, hh)) = v.open.take() {
+            drop(v);
+            if opened {
+                s.machine.video_close();
+            }
+            opened = s.machine.video_open(s.set.hevc, w, hh, s.set.compatible);
+            if !opened {
+                *lock(&s.failed) = Some("The Switch could not start its video decoder. Close other programs, or open PS5Upload in title mode (hold R while opening a game), then try again.".into());
+            }
+            header = h;
+            continue;
+        }
+        let Some(au) = v.units.pop_front() else { continue };
+        drop(v);
+        if !opened {
+            continue;
+        }
+        // The codec's header goes in front of the first picture.
+        let au = if header.is_empty() { au } else { [std::mem::take(&mut header), au].concat() };
+        let t = Instant::now();
+        since.get_or_insert(t);
+        match s.machine.video(&au) {
+            Ok(n) => {
+                let us = t.elapsed().as_micros() as u32;
+                s.decode_us.store((s.decode_us.load(Relaxed) * 7 + us) / 8, Relaxed);
+                s.shown.fetch_add(u64::from(n), Relaxed);
+                if n > 0 && !any {
+                    any = true;
+                    (s.tell)(PlayEvent::Picture);
+                }
+            }
+            Err(e) => {
+                errors += 1;
+                if errors <= 20 || errors % 100 == 0 {
+                    crate::sys::log(&format!("Remote Play: the decoder refused a picture of {} bytes ({e}), {errors} so far", au.len()));
+                }
+                s.want_key.store(true, Relaxed);
+            }
+        }
+        if !any && since.is_some_and(|t| t.elapsed() > Duration::from_secs(8)) {
+            *lock(&s.failed) = Some("The picture arrived, but the Switch could not decode it. Try the other video format, or “Compatible picture”, in the settings.".into());
+            break;
+        }
+    }
+    if opened {
+        s.machine.video_close();
+    }
+}
+
+/// The sound's thread: keeps a few frames ahead of the speakers.
+fn listen(s: &Shared) {
+    const AHEAD: u32 = 3;
+    s.machine.urgent();
+    let mut open: Option<AudioHeader> = None;
+    let mut refused = false;
+    while !s.over.load(Relaxed) {
+        let want = lock(&s.sound).1;
+        if want != open && want.is_some() && !refused {
+            if open.is_some() {
+                s.machine.audio_close();
+            }
+            open = want.filter(|h| s.machine.audio_open(h.rate, u32::from(h.channels), h.frame_size));
+            refused = open.is_none();
+            crate::sys::log(&format!("Remote Play: sound {want:?}, {}", if refused { "not played" } else { "open" }));
+        }
+        if open.is_some() {
+            while s.machine.audio_queued() < AHEAD {
+                let next = lock(&s.sound).0.pull();
+                match next {
+                    Sound::Frame(f) => s.machine.audio(Some(&f)),
+                    Sound::Lost => s.machine.audio(None),
+                    Sound::Nothing => break,
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    if open.is_some() {
+        s.machine.audio_close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(m: &mut Mapper, buttons: u32, ms: u64) -> (Vec<u32>, bool) {
+        let (v, ask) = m.feed(&Pad { buttons, ..Default::default() }, ms, 0, false, || None);
+        (v.iter().map(|s| s.buttons).collect(), ask)
+    }
+    fn mapper(by_label: bool) -> Mapper {
+        let mut m = Mapper::new(&Settings { by_label, ..Default::default() });
+        feed(&mut m, 0, 0);
+        m
+    }
+
+    #[test]
+    fn buttons_go_by_place_or_by_label() {
+        let mut m = mapper(false);
+        assert_eq!(feed(&mut m, key::B, 1).0, [button::CROSS]);
+        assert_eq!(feed(&mut m, key::A | key::X, 2).0, [button::CIRCLE | button::TRIANGLE]);
+        let mut m = mapper(true);
+        assert_eq!(feed(&mut m, key::A | key::Y, 1).0, [button::CROSS | button::TRIANGLE]);
+        let (s, _) = m.feed(&Pad { buttons: key::ZL, lx: 40000, ly: 32767, ..Default::default() }, 9, 0, false, || None);
+        assert_eq!((s[0].l2, s[0].r2, s[0].lx, s[0].ly), (255, 0, 32767, -32767));
+    }
+
+    #[test]
+    fn plus_and_minus_alone_work_and_together_open_the_menu() {
+        let mut m = mapper(false);
+        // Held: comes through after a moment, and goes when it does.
+        assert_eq!(feed(&mut m, key::PLUS, 10), (vec![], false));
+        assert_eq!(feed(&mut m, key::PLUS, 100), (vec![button::OPTIONS], false));
+        assert_eq!(feed(&mut m, 0, 200), (vec![0], false));
+        // A quick press is not lost.
+        assert_eq!(feed(&mut m, key::MINUS, 300), (vec![], false));
+        assert_eq!(feed(&mut m, 0, 340), (vec![button::TOUCHPAD, 0], false));
+        // Together, a little apart: the PS5 hears nothing of it.
+        assert_eq!(feed(&mut m, key::MINUS, 400), (vec![], false));
+        assert_eq!(feed(&mut m, key::MINUS | key::PLUS, 430), (vec![], true));
+        assert_eq!(feed(&mut m, key::PLUS, 600), (vec![], false));
+        assert_eq!(feed(&mut m, 0, 700), (vec![], false));
+    }
+
+    #[test]
+    fn the_menu_keeps_its_buttons_to_itself() {
+        let mut m = mapper(false);
+        feed(&mut m, key::A, 1);
+        let p = |b| Pad { buttons: b, ..Default::default() };
+        let (v, _) = m.feed(&p(key::A), 2, 0, true, || None);
+        assert_eq!(v, [ControllerState::default()], "let go when the menu opens");
+        assert!(m.feed(&p(key::DOWN), 3, 0, true, || None).0.is_empty());
+        // The button that closed it is still down.
+        assert!(m.feed(&p(key::B), 4, 0, false, || Some((button::PS, 100))).0.iter().all(|s| s.buttons == button::PS));
+        assert_eq!(feed(&mut m, 0, 50).0, [] as [u32; 0]);
+        assert_eq!(feed(&mut m, 0, 110).0, [0]);
+        assert_eq!(feed(&mut m, key::B, 120).0, [button::CROSS]);
+    }
+
+    #[test]
+    fn a_tap_on_the_screen_clicks_the_touchpad_there() {
+        let mut m = mapper(false);
+        let at = |x, y| Pad { touches: 1, tx: x, ty: y, ..Default::default() };
+        let v = m.feed(&at(640, 360), 10, 0, false, || None).0;
+        assert_eq!((v[0].touch, v[0].buttons), (Some([960, 471]), 0));
+        let v = m.feed(&Pad::default(), 100, 0, false, || None).0;
+        assert_eq!((v[0].touch, v[0].buttons), (Some([960, 471]), button::TOUCHPAD));
+        assert_eq!((v[1].touch, v[1].buttons), (None, 0));
+        // A swipe does not.
+        m.feed(&at(100, 100), 200, 0, false, || None);
+        m.feed(&at(1279, 719), 250, 0, false, || None);
+        let v = m.feed(&Pad::default(), 260, 0, false, || None).0;
+        assert_eq!((v.len(), v[0].touch, v[0].buttons), (1, None, 0));
+    }
+
+    #[test]
+    fn a_switch_lying_flat_reads_as_a_level_pad() {
+        let mut m = mapper(false);
+        let p = Pad { motion: 1, gyro: [0.5, 0.0, 0.25], accel: [0.0, 0.0, -1.0], ..Default::default() };
+        let s = m.feed(&p, 50, 7, false, || None).0[0].motion.unwrap();
+        assert_eq!((s.accel, s.gyro, s.t), ([0, 1000, 0], [3141, 1570, 0], 7));
+    }
+
+    #[test]
+    fn sound_comes_out_in_order_and_gaps_are_filled() {
+        let mut j = Jitter::default();
+        let f = |n: u16| Sound::Frame(vec![n as u8]);
+        for n in [0xffff, 0u16.wrapping_sub(2), 1] {
+            j.push(n, vec![n as u8]);
+        }
+        assert_eq!(j.pull(), f(0xfffe));
+        assert_eq!(j.pull(), f(0xffff));
+        assert_eq!(j.pull(), Sound::Lost);
+        assert_eq!(j.pull(), f(1));
+        j.push(0, vec![0]); // too late
+        // Late: covered for a moment, then it waits for enough again.
+        assert_eq!([j.pull(), j.pull(), j.pull(), j.pull()], [Sound::Lost, Sound::Lost, Sound::Lost, Sound::Nothing]);
+        j.push(2, vec![2]);
+        assert_eq!(j.pull(), Sound::Nothing);
+        (3..40).for_each(|n| j.push(n, vec![n as u8]));
+        assert_eq!(j.pull(), f(36), "far behind: skips ahead");
+        assert_eq!(j.pull(), f(37));
+    }
+
+    #[test]
+    fn keyframes_are_told_apart() {
+        assert!(is_key(&[0, 0, 0, 1, 0x67, 9, 0, 0, 1, 0x68, 0, 0, 1, 0x65, 1], false));
+        assert!(!is_key(&[0, 0, 0, 1, 0x41, 9, 9], false));
+        assert!(is_key(&[0, 0, 0, 1, 0x40, 1, 0, 0, 1, 0x26, 1, 1], true));
+        assert!(!is_key(&[0, 0, 1, 0x02, 1, 1], true));
+        assert!(!is_key(&[], true));
+    }
+
+    #[test]
+    fn a_console_with_a_new_address_keeps_its_keys() {
+        let k = |host: &str, mac: &str| Keys { host: host.into(), mac: mac.into(), ..Default::default() };
+        let mut s = Saved::default();
+        s.put(k("10.0.0.2", "AABB"));
+        s.put(k("10.0.0.3", "CCDD"));
+        assert_eq!(s.moved("aabb", "10.0.0.3").as_deref(), Some("10.0.0.2"));
+        assert_eq!(s.consoles.len(), 1);
+        assert_eq!(s.keys("10.0.0.3").unwrap().mac, "AABB");
+        assert_eq!((s.moved("aabb", "10.0.0.3"), s.moved("", "10.0.0.9")), (None, None));
+        assert!(!format!("{:?}", s.consoles[0]).contains("key"));
+    }
+}

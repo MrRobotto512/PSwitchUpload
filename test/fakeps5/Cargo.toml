@@ -1,0 +1,16 @@
+[package]
+name = "fakeps5"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "A stand-in PS5 for tests: ps5upload's own console code (its C, built for Linux) behind a fake loader"
+
+[workspace]
+
+[dependencies]
+ps5upload-ctest = { path = "../../../ps5upload/engine/crates/ps5upload-ctest" }
+ava1 = { path = "../../../ps5upload/third_party/ava1/crates/ava1" }
+
+[build-dependencies]
+cc = "1"

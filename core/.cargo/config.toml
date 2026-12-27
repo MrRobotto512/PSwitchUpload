@@ -1,0 +1,10 @@
+[env]
+CC_aarch64_nintendo_switch_homebrew = "/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc"
+AR_aarch64_nintendo_switch_homebrew = "/opt/devkitpro/devkitA64/bin/aarch64-none-elf-ar"
+CFLAGS_aarch64_nintendo_switch_homebrew = "-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -ffunction-sections -fdata-sections -ffixed-x18 -D__SWITCH__ -D_GNU_SOURCE -I/opt/devkitpro/libnx/include"
+
+[unstable]
+json-target-spec = true
+
+[target.aarch64-nintendo-switch-homebrew]
+rustflags = ["--cfg", "getrandom_backend=\"custom\"", "-C", "force-frame-pointers=non-leaf", "-Zunstable-options"]

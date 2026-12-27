@@ -1,0 +1,114 @@
+/* The console side of the tests: ps5upload's real file runners, plus canned answers for what needs
+ * a PS5 (drives, sensors), and the server settings a real helper uses. */
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "ava1_app_gen.h"
+#include "ava1_server.h"
+#include "mgmt_fs.h"
+#include "mgmt_rpc.h"
+
+static char g_volumes[2048];
+static char g_code_path[512];
+static ava1_server_cfg_t g_launch; /* has_launch, launch_key, launch_token */
+static unsigned g_pairing_s;
+
+static int text(mgmt_ctx_t *cx, const char *s) { return mgmt_reply_text(cx, s, strlen(s), -1); }
+static int run_volumes(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { (void)q; (void)n; return text(cx, g_volumes); }
+static int run_temps(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    (void)q; (void)n;
+    return text(cx, "cpu_temp=58\nsoc_temp=63\ncpu_freq_mhz=3500\nsoc_clock_mhz=0\nsoc_power_mw=0\ncpu_usage_pct=12\nfan_duty_pct=31\n");
+}
+static int run_info(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    (void)q; (void)n;
+    return text(cx, "model=PlayStation 5\nserial=\nhw_model=CFI-1200\nos=FreeBSD 11.0\nncpu=16\nphysmem=17179869184\n");
+}
+static int run_storage(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    (void)q; (void)n;
+    return text(cx, "total_bytes=900000000000\nfree_bytes=310000000000\nused_bytes=590000000000\nuser_total_bytes=848000000000\nuser_free_bytes=301000000000\n");
+}
+/* Remote Play's side of pairing: off at first, a fixed PIN (core/src/standin.rs takes it). */
+static int g_rp_on;
+static int run_rp_ready(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    char s[600];
+    (void)q; (void)n;
+    snprintf(s, sizeof s, "{\"fw_magic\":157286404,\"has_per_user\":0,\"foreground_uid\":268435456,\"account_uid\":268435456,"
+             "\"account_via\":\"foreground\",\"account_id_b64\":\"iHdmVUQzIhE=\",\"account_id_raw\":1234605616436508552,"
+             "\"account_type\":\"np\",\"service_enabled\":%d,\"user_enabled\":%d,\"symbols_ok\":1,\"registry_err\":0}", g_rp_on, g_rp_on);
+    return text(cx, s);
+}
+static int run_rp_enable(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { g_rp_on = 1; return run_rp_ready(q, n, cx); }
+static int run_rp_request(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    (void)q; (void)n;
+    return text(cx, "{\"ok\":true,\"snapshot\":{\"pin\":\"12345678\",\"account_id\":\"iHdmVUQzIhE=\"}}");
+}
+static int run_rp_cancel(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { (void)q; (void)n; return text(cx, "{\"ok\":true}"); }
+static void *leave(void *a) { (void)a; usleep(300 * 1000); _exit(0); }
+static int run_shutdown(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    pthread_t t;
+    (void)q; (void)n;
+    pthread_create(&t, NULL, leave, NULL);
+    return text(cx, "{}");
+}
+
+static const mgmt_entry_t k_table[] = {
+    {AVA1_METHOD_NODE_SHUTDOWN, 22, 23, 0, run_shutdown},
+    {AVA1_METHOD_FS_VOLUMES, 34, 35, 0, run_volumes},
+    {AVA1_METHOD_HW_TEMPS, 34, 35, 0, run_temps},
+    {AVA1_METHOD_HW_INFO, 34, 35, 0, run_info},
+    {AVA1_METHOD_HW_STORAGE, 34, 35, 0, run_storage},
+    {AVA1_METHOD_FS_LIST, 36, 37, 0, mgmt_run_fs_list},
+    {AVA1_METHOD_FS_STAT, 36, 37, 0, mgmt_run_fs_stat},
+    {AVA1_METHOD_FS_FREESPACE, 34, 35, 0, mgmt_run_fs_freespace},
+    {AVA1_METHOD_FS_MKDIR, 46, 47, 0, mgmt_run_fs_mkdir},
+    {AVA1_METHOD_FS_RENAME, 42, 43, 0, mgmt_run_fs_rename},
+    {AVA1_METHOD_FS_CHMOD, 44, 45, 0, mgmt_run_fs_chmod},
+    {AVA1_METHOD_FS_READ, 48, 49, 0, mgmt_run_fs_read},
+    {AVA1_METHOD_FS_WRITE, 130, 131, 0, mgmt_run_fs_write},
+    {AVA1_METHOD_RP_REQUEST, 188, 189, 0, run_rp_request},
+    {AVA1_METHOD_RP_CANCEL, 190, 191, 0, run_rp_cancel},
+    {AVA1_METHOD_RP_READINESS, 248, 248, 0, run_rp_ready},
+    {AVA1_METHOD_RP_ENABLE, 249, 249, 0, run_rp_enable},
+};
+
+void ava1_test_app_install(void); /* the method table and the file jobs, hooked into the server */
+
+int fake_setup(const char *volumes, const char *code_path, unsigned pairing_s, const uint8_t *key, const uint8_t *token) {
+    snprintf(g_volumes, sizeof g_volumes, "%s", volumes);
+    snprintf(g_code_path, sizeof g_code_path, "%s", code_path);
+    g_pairing_s = pairing_s;
+    if (key && token) {
+        g_launch.has_launch = 1;
+        memcpy(g_launch.launch_key, key, 32);
+        memcpy(g_launch.launch_token, token, 16);
+    }
+    ava1_test_app_install();
+    return mgmt_rpc_install(k_table, sizeof k_table / sizeof k_table[0], NULL, NULL, NULL);
+}
+
+/* The console shows the code on its screen; here, in a file. */
+static void on_pair(const char *name, uint32_t code) {
+    FILE *f = fopen(g_code_path, "w");
+    if (f) { fprintf(f, "%06u\n", code); fclose(f); }
+    fprintf(stderr, "fakeps5: %s wants to pair, code %06u\n", name, code);
+}
+static void on_log(const char *line) { fprintf(stderr, "fakeps5: %s\n", line); }
+
+int __real_ava1_server_start(const ava1_server_cfg_t *cfg);
+int __wrap_ava1_server_start(const ava1_server_cfg_t *cfg);
+int __wrap_ava1_server_start(const ava1_server_cfg_t *cfg) {
+    ava1_server_cfg_t c = *cfg;
+    snprintf(c.name, sizeof c.name, "PS5-Test");
+    c.caps |= AVA1_CAP_MGMT;
+    c.on_pair_request = on_pair;
+    c.log = on_log;
+    c.pairing_window_s = g_pairing_s;
+    if (g_launch.has_launch) {
+        c.has_launch = 1;
+        memcpy(c.launch_key, g_launch.launch_key, 32);
+        memcpy(c.launch_token, g_launch.launch_token, 16);
+    }
+    return __real_ava1_server_start(&c);
+}

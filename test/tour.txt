@@ -1,0 +1,56 @@
+wait 100
+shot 01-home
+press DOWN
+press A
+text 127.0.0.1
+until not running
+shot 02-no-helper
+press A
+wait 500
+shot 03-launch
+settle
+press R
+wait 200
+shot 04-drives
+press A
+settle
+shot 05-files
+press LEFT
+press DOWN 2
+shot 06-sd
+press DOWN 3
+press A
+settle
+press Y
+press X
+shot 07-menu
+press A
+settle
+wait 250
+press R
+wait 150
+shot 08-running
+until is on the PS5
+shot 09-done
+press R
+wait 500
+shot 10-console
+time
+press L 2
+press RIGHT
+press ZR
+press ZR
+shot 11-scrolled
+press MINUS
+settle
+press DOWN 90
+press X
+press UP
+shot 12-menu-log
+press A
+shot 13-delete
+press UP
+press A
+settle
+shot 14-deleted
+press PLUS

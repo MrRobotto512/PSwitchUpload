@@ -1,0 +1,1392 @@
+//! The app: what is on the screen, and what every button and tap does. Drawing is in `view.rs`.
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+use crate::client::{join, Client, Console, Entry, Event, Hardware, Volume};
+use crate::discover::Found;
+use crate::gfx::Rect;
+use crate::play::{Machine, Play, PlayEvent, Saved, RATES};
+use crate::rp_stream::button;
+use crate::sys::size_text;
+use crate::transfer::{Job, State, Transfer};
+
+pub mod key {
+    pub const A: u32 = 1;
+    pub const B: u32 = 2;
+    pub const X: u32 = 4;
+    pub const Y: u32 = 8;
+    pub const L: u32 = 0x10;
+    pub const R: u32 = 0x20;
+    pub const ZL: u32 = 0x40;
+    pub const ZR: u32 = 0x80;
+    pub const UP: u32 = 0x100;
+    pub const DOWN: u32 = 0x200;
+    pub const LEFT: u32 = 0x400;
+    pub const RIGHT: u32 = 0x800;
+    pub const PLUS: u32 = 0x1000;
+    pub const MINUS: u32 = 0x2000;
+}
+
+/// What the C side gives each frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Input {
+    /// Newly pressed; held directions repeat.
+    pub down: u32,
+    pub touch: Option<(f32, f32)>,
+    pub ms: u64,
+}
+
+pub const DRAW: u32 = 1;
+pub const QUIT: u32 = 2;
+pub const KEYBOARD: u32 = 4;
+/// Work is going on: the Switch must not fall asleep.
+pub const BUSY: u32 = 8;
+/// The game is on the screen; the app draws over it, and only when OVERLAY is set too.
+pub const PLAY: u32 = 16;
+pub const OVERLAY: u32 = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Play,
+    Files,
+    Transfers,
+    Console,
+}
+pub const TABS: [Tab; 4] = [Tab::Play, Tab::Files, Tab::Transfers, Tab::Console];
+
+/// What a touched part of the screen stands for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hit {
+    Key(u32),
+    Tab(Tab),
+    Pane(usize),
+    Row(usize, usize),
+    Item(usize),
+    Option(usize),
+    Outside,
+}
+
+#[derive(Debug, Clone)]
+pub enum Then {
+    Nothing,
+    Connect(Console),
+    Launch(Console),
+    Trust,
+    EnterCode,
+    GiveUp,
+    AskAddress,
+    Forget(String),
+    Copy(Vec<Job>),
+    Mkdir,
+    Rename,
+    AskDelete,
+    Delete(bool, Vec<String>),
+    MarkAll,
+    Refresh,
+    StopDelete,
+    Toggle(Arc<Transfer>),
+    AskRemove(Arc<Transfer>),
+    Remove(Arc<Transfer>),
+    ClearDone,
+    Disconnect,
+    Quit,
+    Send,
+    /// Remote Play with the console at this address.
+    Play(String),
+    PairPlay(String, bool),
+    EnterPasscode,
+    NoPasscode,
+    PressFor(u32, u64),
+    Stats,
+    StopPlay,
+}
+
+impl std::fmt::Debug for Transfer {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Transfer({})", self.job().name)
+    }
+}
+
+pub struct Choice {
+    pub label: String,
+    pub then: Then,
+    pub danger: bool,
+}
+
+fn choice(label: &str, then: Then) -> Choice {
+    Choice { label: label.into(), then, danger: false }
+}
+fn danger(label: &str, then: Then) -> Choice {
+    Choice { label: label.into(), then, danger: true }
+}
+
+pub struct Dialog {
+    pub title: String,
+    pub text: String,
+    pub choices: Vec<Choice>,
+    pub cur: usize,
+    /// A list of actions rather than a question.
+    pub menu: bool,
+    pub spin: bool,
+    /// What B does.
+    back: Then,
+}
+
+#[derive(Debug, Clone)]
+enum Ask {
+    Address,
+    Code,
+    Mkdir(usize),
+    Rename(usize, String),
+    Passcode,
+}
+
+pub struct Keyboard {
+    pub title: String,
+    pub initial: String,
+    /// 0 text, 1 a code, 2 an address.
+    pub kind: u32,
+    pub max: u32,
+}
+
+pub struct Pane {
+    pub remote: bool,
+    /// Empty on the PS5's side: its list of drives.
+    pub path: String,
+    pub list: Option<Result<Vec<Entry>, String>>,
+    pub cur: usize,
+    pub top: f32,
+    pub marks: HashSet<String>,
+    want: Option<String>,
+}
+
+impl Pane {
+    fn new(remote: bool) -> Self {
+        let path = if remote { "" } else { "/" };
+        Pane { remote, path: path.into(), list: None, cur: 0, top: 0.0, marks: HashSet::new(), want: None }
+    }
+    pub fn rows(&self) -> &[Entry] {
+        match &self.list {
+            Some(Ok(v)) => v,
+            _ => &[],
+        }
+    }
+    pub fn at_drives(&self) -> bool {
+        self.remote && self.path.is_empty()
+    }
+    fn full(&self, name: &str) -> String {
+        if self.at_drives() { name.into() } else { join(&self.path, name) }
+    }
+    /// The marked entries, or the one under the cursor.
+    fn picked(&self) -> Vec<Entry> {
+        if self.marks.is_empty() {
+            self.rows().get(self.cur).cloned().into_iter().collect()
+        } else {
+            self.rows().iter().filter(|e| self.marks.contains(&e.name)).cloned().collect()
+        }
+    }
+}
+
+/// A Remote Play session, from the first question to the PS5 on.
+struct Playing {
+    play: Play,
+    /// The game is on the screen.
+    picture: bool,
+    stats: String,
+}
+
+pub struct Scan {
+    pub found: Vec<Found>,
+    pub busy: bool,
+    pub ran: bool,
+}
+
+#[derive(Default)]
+struct Rate {
+    id: String,
+    bytes: u64,
+    ms: u64,
+    per_s: f64,
+}
+
+struct Press {
+    from: (f32, f32),
+    at: (f32, f32),
+    ms: u64,
+    moved: bool,
+    used: bool,
+}
+
+pub struct App {
+    pub client: Client,
+    rx: Receiver<Event>,
+    pub light: bool,
+    pub ms: u64,
+    dirty: bool,
+    quit: bool,
+    pub linked: Option<Console>,
+    pub about: String,
+    pub up: bool,
+    trying: Option<Console>,
+    pub tab: Tab,
+    pub panes: [Pane; 2],
+    pub active: usize,
+    pub volumes: Vec<Volume>,
+    pub hardware: Option<Hardware>,
+    pub sensors_failed: bool,
+    asked_hw: u64,
+    pub home: Vec<Console>,
+    pub home_cur: usize,
+    pub scan: Scan,
+    pub xfer_cur: usize,
+    pub con_cur: usize,
+    pub dialog: Option<Dialog>,
+    ask: Option<(Ask, Keyboard)>,
+    typing: Option<Ask>,
+    pub toast: Option<(String, bool, u64)>,
+    pub free: Option<(u64, u64)>,
+    pub hits: Vec<(Rect, Hit)>,
+    press: Option<Press>,
+    check: Option<(u64, Vec<Job>)>,
+    tag: u64,
+    rate: Rate,
+    ticked: u64,
+    machine: Arc<dyn Machine>,
+    pub saved_play: Saved,
+    pub play_cur: usize,
+    playing: Option<Playing>,
+    overlaid: bool,
+}
+
+impl App {
+    pub fn new(client: Client, rx: Receiver<Event>, light: bool, machine: Arc<dyn Machine>) -> Self {
+        let saved_play = Saved::load(&client.inner.cfg.dir);
+        let home = client.inner.consoles();
+        client.list_local("/".into());
+        App {
+            client,
+            rx,
+            light,
+            ms: 0,
+            dirty: true,
+            quit: false,
+            linked: None,
+            about: String::new(),
+            up: false,
+            trying: None,
+            tab: Tab::Play,
+            panes: [Pane::new(false), Pane::new(true)],
+            active: 1,
+            volumes: Vec::new(),
+            hardware: None,
+            sensors_failed: false,
+            asked_hw: 0,
+            home,
+            home_cur: 0,
+            scan: Scan { found: Vec::new(), busy: false, ran: false },
+            xfer_cur: 0,
+            con_cur: 0,
+            dialog: None,
+            ask: None,
+            typing: None,
+            toast: None,
+            free: crate::sys::space(),
+            hits: Vec::new(),
+            press: None,
+            check: None,
+            tag: 0,
+            rate: Rate::default(),
+            ticked: 0,
+            machine,
+            saved_play,
+            play_cur: 0,
+            playing: None,
+            overlaid: false,
+        }
+    }
+
+    /// One frame's worth of thinking; the answer says what the C side must do.
+    pub fn update(&mut self, i: Input) -> u32 {
+        self.ms = i.ms;
+        while let Ok(e) = self.rx.try_recv() {
+            self.event(e);
+            self.dirty = true;
+        }
+        if self.playing.as_ref().is_some_and(|p| p.play.menu_asked()) && self.in_game() && self.dialog.is_none() {
+            self.game_menu();
+        }
+        // While the game has the buttons, they are not for the app.
+        if self.in_game() && self.dialog.is_none() {
+            self.press = None;
+        } else {
+            for k in 0..32 {
+                if i.down >> k & 1 == 1 {
+                    self.key(1 << k);
+                    self.dirty = true;
+                }
+            }
+            self.touched(i.touch);
+        }
+        self.tick();
+        let mut out = 0;
+        if let Some(p) = &self.playing {
+            out |= BUSY;
+            p.play.menu(self.dialog.is_some());
+        }
+        if self.in_game() {
+            out |= PLAY;
+            let over = self.dialog.is_some() || self.stats().is_some();
+            // Nothing over the game: nothing to draw, only to take away.
+            self.dirty = self.dirty && over || over != self.overlaid;
+            self.overlaid = over;
+            if over {
+                out |= OVERLAY;
+            }
+        } else {
+            self.overlaid = false;
+        }
+        if std::mem::take(&mut self.dirty) {
+            out |= DRAW;
+        }
+        if self.quit {
+            out |= QUIT;
+        }
+        if self.ask.is_some() {
+            out |= KEYBOARD;
+        }
+        if self.client.inner.queue.running() || self.client.inner.launching.load(Ordering::Relaxed) {
+            out |= BUSY;
+        }
+        out
+    }
+
+    /// Nothing is loading or being asked: used by the test driver.
+    pub fn idle(&self) -> bool {
+        let loading = self.linked.is_some() && self.panes.iter().any(|p| p.list.is_none());
+        !loading && !self.scan.busy && self.check.is_none() && !self.dialog.as_ref().is_some_and(|d| d.spin)
+    }
+
+    pub fn close(mut self) {
+        self.playing = None;
+        self.client.close();
+    }
+
+    /// The game is on the screen.
+    pub fn in_game(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.picture)
+    }
+
+    /// The line over the game, when it is wanted.
+    pub fn stats(&self) -> Option<&str> {
+        let p = self.playing.as_ref().filter(|p| self.saved_play.settings.stats && !p.stats.is_empty())?;
+        Some(&p.stats)
+    }
+
+    /// The game's screen could not be opened.
+    pub fn no_screen(&mut self) {
+        self.playing = None;
+        self.dialog = None;
+        self.dirty = true;
+        self.tell("No picture", "The Switch could not open its screen for video. Close PS5Upload and start it again in title mode: hold R while opening a game.");
+    }
+
+    pub fn transfers(&self) -> Vec<Arc<Transfer>> {
+        self.client.inner.queue.all()
+    }
+
+    fn tick(&mut self) {
+        if let Some((_, _, until)) = self.toast {
+            if self.ms >= until {
+                self.toast = None;
+                self.dirty = true;
+            }
+        }
+        let spinning = self.dialog.as_ref().is_some_and(|d| d.spin) || self.scan.busy;
+        let every = if spinning { 50 } else { 250 };
+        if self.ms < self.ticked + every {
+            return;
+        }
+        self.ticked = self.ms;
+        let running = self.transfers().into_iter().find(|t| t.active());
+        if let Some(t) = &running {
+            self.measure(t);
+        } else {
+            self.rate = Rate::default();
+        }
+        self.dirty |= running.is_some() || spinning;
+        if self.linked.is_some() && self.up && self.tab == Tab::Console && self.ms >= self.asked_hw + 5000 {
+            self.asked_hw = self.ms;
+            self.client.hardware();
+        }
+    }
+
+    fn measure(&mut self, t: &Transfer) {
+        let (id, now) = (t.job().id, t.bytes().0);
+        if self.rate.id != id || t.state() != State::Running || now < self.rate.bytes {
+            self.rate = Rate { id, bytes: now, ms: self.ms, per_s: 0.0 };
+            return;
+        }
+        let dt = (self.ms - self.rate.ms) as f64 / 1000.0;
+        if dt >= 0.9 {
+            let v = (now - self.rate.bytes) as f64 / dt;
+            self.rate.per_s = if self.rate.per_s == 0.0 { v } else { self.rate.per_s * 0.7 + v * 0.3 };
+            (self.rate.bytes, self.rate.ms) = (now, self.ms);
+        }
+    }
+
+    /// Bytes per second of the running transfer, once known.
+    pub fn speed(&self) -> Option<f64> {
+        (self.rate.per_s > 1.0).then_some(self.rate.per_s)
+    }
+
+    fn say(&mut self, text: impl Into<String>, bad: bool) {
+        self.toast = Some((text.into(), bad, self.ms + if bad { 7000 } else { 3500 }));
+    }
+
+    fn busy(&mut self, title: &str, text: &str, back: Then) {
+        let choices = if matches!(back, Then::Nothing) { Vec::new() } else { vec![choice("Cancel", back.clone())] };
+        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur: 0, menu: false, spin: true, back });
+    }
+
+    /// The last choice is the safe one, and what B does. Dangerous questions start on it.
+    fn question(&mut self, title: impl Into<String>, text: impl Into<String>, choices: Vec<Choice>) {
+        let back = choices.last().map_or(Then::Nothing, |c| c.then.clone());
+        let cur = if choices.first().is_some_and(|c| c.danger) { choices.len() - 1 } else { 0 };
+        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur, menu: false, spin: false, back });
+    }
+
+    fn menu(&mut self, title: impl Into<String>, choices: Vec<Choice>) {
+        self.dialog = Some(Dialog { title: title.into(), text: String::new(), choices, cur: 0, menu: true, spin: false, back: Then::Nothing });
+    }
+
+    fn tell(&mut self, title: &str, text: impl Into<String>) {
+        self.question(title, text, vec![choice("OK", Then::Nothing)]);
+    }
+
+    // ---- what the client reports
+
+    fn event(&mut self, e: Event) {
+        // An answer to something given up on.
+        let wanted = self.trying.is_some();
+        match e {
+            Event::Linked { host, name, about } => {
+                if !wanted {
+                    return self.client.disconnect();
+                }
+                self.trying = None;
+                self.dialog = None;
+                self.home = self.client.inner.consoles();
+                self.home_cur = 0;
+                self.linked = Some(Console { host: host.clone(), name, key: String::new() });
+                (self.about, self.up, self.tab, self.active) = (about, true, Tab::Play, 1);
+                self.panes[1] = Pane::new(true);
+                self.hardware = None;
+                self.sensors_failed = false;
+                self.asked_hw = 0;
+                self.client.volumes();
+                let left = self.transfers().iter().filter(|t| t.state() == State::Paused && t.job().host == host).count();
+                match left {
+                    0 => {}
+                    1 => self.say("1 unfinished transfer can go on: see Transfers.", false),
+                    n => self.say(format!("{n} unfinished transfers can go on: see Transfers."), false),
+                }
+            }
+            Event::NeedCode { name, .. } if wanted => self.question(
+                format!("Pair with {}", named(&name)),
+                "The PS5 is showing a six-digit code. You have one minute to enter it. This is needed only once.",
+                vec![choice("Enter the code", Then::EnterCode), choice("Cancel", Then::GiveUp)],
+            ),
+            Event::Unknown { name, .. } if wanted => self.question(
+                format!("Is {} yours?", named(&name)),
+                "This PS5 says it knows this Switch, but this app has never paired with it. Go on only if it is your PS5.",
+                vec![choice("It is mine", Then::Trust), choice("Cancel", Then::GiveUp)],
+            ),
+            Event::CodeWrong(t) => {
+                if let Some(c) = self.trying.clone() {
+                    self.question("Not paired", t, vec![choice("Try again", Then::Connect(c)), choice("Cancel", Then::GiveUp)]);
+                }
+            }
+            Event::NoHelper { host } => {
+                if let Some(c) = self.trying.clone() {
+                    self.question(
+                        "The helper is not running",
+                        format!("Nothing answered at {host}. If the PS5 is on and jailbroken, with an ELF loader running, the helper can be sent now. It pairs with this Switch by itself."),
+                        vec![choice("Send the helper", Then::Launch(c)), choice("Cancel", Then::GiveUp)],
+                    );
+                }
+            }
+            Event::PairingClosed { .. } => {
+                if let Some(c) = self.trying.clone() {
+                    self.question(
+                        "The PS5 takes no new devices now",
+                        "The helper is running, but its time for pairing is over. Sending the helper again pairs this Switch by itself. It stops what other devices are doing on the PS5.",
+                        vec![choice("Send the helper", Then::Launch(c)), choice("Cancel", Then::GiveUp)],
+                    );
+                }
+            }
+            Event::OtherConsole { host } => {
+                if let Some(c) = self.trying.clone() {
+                    let new = Console { key: String::new(), ..c };
+                    self.question(
+                        "This is not the same PS5",
+                        format!("The device at {host} is not the one you paired with. That is normal after the helper's data was deleted, or when your router gave the address to another PS5. Pair with it as a new one?"),
+                        vec![choice("Pair as new", Then::Connect(new)), choice("Cancel", Then::GiveUp)],
+                    );
+                }
+            }
+            Event::LinkFailed { text, .. } if wanted => {
+                self.trying = None;
+                self.tell("Could not connect", text);
+            }
+            Event::Launch(t) if wanted => self.busy("Starting the helper on the PS5", &t, Then::Nothing),
+            Event::LaunchFailed(t) => {
+                self.trying = None;
+                self.linked = None;
+                self.tell("The helper did not start", t);
+            }
+            Event::NeedCode { .. } | Event::Unknown { .. } | Event::LinkFailed { .. } | Event::Launch(_) => {}
+            Event::Paired(k) => {
+                let host = k.host.clone();
+                self.saved_play.put(k);
+                self.save_play();
+                self.run(Then::Play(host));
+            }
+            Event::PlayOff { host, everyone } => {
+                let text = if everyone { "Remote Play is switched off in the PS5's settings. PS5Upload can switch it on there." } else { "The PS5's user is not allowed to use Remote Play. PS5Upload can allow it in the PS5's settings." };
+                self.question("Turn on Remote Play?", text, vec![choice("Turn it on", Then::PairPlay(host, true)), choice("Cancel", Then::Nothing)]);
+            }
+            Event::PairFailed(t) => self.tell("Remote Play did not pair", t),
+            Event::Play(e) => self.played(e),
+            Event::Lost => self.up = false,
+            Event::Back => {
+                self.up = true;
+                self.refresh(1);
+            }
+            Event::Found(v) => {
+                for f in &v {
+                    if let Some(from) = self.saved_play.moved(&f.mac, &f.host) {
+                        self.client.moved(&from, &f.host);
+                        self.home = self.client.inner.consoles();
+                        self.save_play();
+                    }
+                }
+                self.scan = Scan { found: v, busy: false, ran: true };
+                if self.scan.found.is_empty() && crate::sys::ip().is_none() {
+                    self.say("The Switch is not connected to a network.", true);
+                } else if self.scan.found.is_empty() {
+                    self.say("No PS5 answered. Its address is under Settings > Network on the PS5.", true);
+                } else if self.linked.is_none() && self.dialog.is_none() {
+                    self.home_cur = self.home.len();
+                }
+            }
+            Event::Local { path, list } => self.listed(0, path, list),
+            Event::Remote { path, list } => self.listed(1, path, list),
+            Event::Volumes(r) => {
+                let list = r.map(|v| {
+                    self.volumes = v;
+                    self.volumes.iter().map(|v| Entry { name: v.path.clone(), dir: true, size: 0, mtime: 0 }).collect()
+                });
+                if self.panes[1].at_drives() {
+                    self.listed(1, String::new(), list);
+                }
+            }
+            Event::Hardware(r) => match r {
+                Ok(h) => (self.hardware, self.sensors_failed) = (Some(h), false),
+                Err(_) => self.sensors_failed = true,
+            },
+            Event::OpProgress { files, total } => {
+                if let Some(d) = self.dialog.as_mut().filter(|d| d.spin) {
+                    d.text = match total {
+                        0 => "Counting the files".into(),
+                        n => format!("{files} of {n} files"),
+                    };
+                }
+            }
+            Event::Op { remote, result } => {
+                self.dialog = None;
+                let side = usize::from(remote);
+                self.panes[side].marks.clear();
+                self.refresh(side);
+                if let Err(e) = result {
+                    self.tell("That did not work", e);
+                }
+            }
+            Event::Exists { tag, found } => {
+                let Some((_, jobs)) = self.check.take_if(|(t, _)| *t == tag) else { return };
+                if !found {
+                    return self.run(Then::Copy(jobs));
+                }
+                let where_ = if jobs[0].up { "on the PS5" } else { "on the SD card" };
+                let text = "Files with the same name are replaced. Other files in a folder that is there stay.".to_string();
+                let mut c = vec![choice("Replace", Then::Copy(jobs.clone()))];
+                if jobs[0].up {
+                    let skip = jobs.into_iter().map(|j| Job { skip: true, ..j }).collect();
+                    c.push(choice("Only what is missing", Then::Copy(skip)));
+                }
+                c.push(choice("Cancel", Then::Nothing));
+                self.question(format!("Already {where_}"), text, c);
+            }
+            Event::TransferEnded { name, up, dest, error } => {
+                match error {
+                    None if up => self.say(format!("{name} is on the PS5."), false),
+                    None => self.say(format!("{name} is on the SD card."), false),
+                    Some(e) => self.say(format!("{name}: {e}"), true),
+                }
+                let side = usize::from(up);
+                if parent(&dest) == self.panes[side].path {
+                    self.refresh(side);
+                }
+                self.free = crate::sys::space();
+            }
+        }
+    }
+
+    fn listed(&mut self, side: usize, path: String, list: Result<Vec<Entry>, String>) {
+        let p = &mut self.panes[side];
+        if p.path != path {
+            return;
+        }
+        let was = p.want.take();
+        p.list = Some(list);
+        let here = was.and_then(|w| p.rows().iter().position(|e| e.name == w));
+        p.cur = here.unwrap_or(p.cur).min(p.rows().len().saturating_sub(1));
+        let names: HashSet<String> = p.rows().iter().map(|e| e.name.clone()).collect();
+        p.marks.retain(|m| names.contains(m));
+        if side == 0 {
+            self.free = crate::sys::space();
+        }
+        self.follow(side);
+    }
+
+    fn refresh(&mut self, side: usize) {
+        let p = &mut self.panes[side];
+        p.want = p.rows().get(p.cur).map(|e| e.name.clone()).or(p.want.take());
+        let path = p.path.clone();
+        self.load(side, path);
+    }
+
+    fn load(&self, side: usize, path: String) {
+        match (side, path.is_empty()) {
+            (0, _) => self.client.list_local(path),
+            (_, true) => self.client.volumes(),
+            _ => self.client.list_remote(path),
+        }
+    }
+
+    fn enter(&mut self, side: usize, path: String, want: Option<String>) {
+        let p = &mut self.panes[side];
+        *p = Pane { path: path.clone(), want, ..Pane::new(p.remote) };
+        self.load(side, path);
+    }
+
+    fn go_up(&mut self, side: usize) {
+        let p = &self.panes[side];
+        if p.at_drives() || p.path == "/" {
+            return;
+        }
+        if p.remote && self.volumes.iter().any(|v| v.path == p.path) {
+            let from = p.path.clone();
+            return self.enter(side, String::new(), Some(from));
+        }
+        let (up, name) = (parent(&p.path), p.path.rsplit('/').next().unwrap_or("").to_string());
+        self.enter(side, up, Some(name));
+    }
+
+    /// Keeps the cursor on the screen.
+    fn follow(&mut self, side: usize) {
+        let p = &mut self.panes[side];
+        let shown = crate::view::ROWS as f32;
+        let cur = p.cur as f32;
+        p.top = p.top.clamp((cur - shown + 1.0).max(0.0), cur).min((p.rows().len() as f32 - shown).max(0.0));
+    }
+
+    // ---- buttons and touch
+
+    fn key(&mut self, k: u32) {
+        if self.dialog.is_some() {
+            return self.dialog_key(k);
+        }
+        if k == key::PLUS {
+            let n = self.transfers().iter().filter(|t| t.active()).count();
+            if n == 0 {
+                self.quit = true;
+            } else {
+                self.question("Close PS5Upload?", "The transfer pauses. You can resume it next time.", vec![choice("Close", Then::Quit), choice("Stay", Then::Nothing)]);
+            }
+            return;
+        }
+        if self.linked.is_none() {
+            return self.home_key(k);
+        }
+        let at = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
+        match k {
+            key::L => self.show(TABS[(at + TABS.len() - 1) % TABS.len()]),
+            key::R => self.show(TABS[(at + 1) % TABS.len()]),
+            _ => match self.tab {
+                Tab::Play => self.play_key(k),
+                Tab::Files => self.files_key(k),
+                Tab::Transfers => self.transfers_key(k),
+                Tab::Console => self.console_key(k),
+            },
+        }
+    }
+
+    fn show(&mut self, t: Tab) {
+        self.tab = t;
+        if t == Tab::Console {
+            self.asked_hw = 0;
+            self.client.volumes();
+        }
+    }
+
+    fn dialog_key(&mut self, k: u32) {
+        let Some(d) = &mut self.dialog else { return };
+        let n = d.choices.len();
+        match k {
+            key::UP | key::LEFT if n > 0 => d.cur = (d.cur + n - 1) % n,
+            key::DOWN | key::RIGHT if n > 0 => d.cur = (d.cur + 1) % n,
+            key::A if n > 0 => {
+                let then = d.choices[d.cur].then.clone();
+                self.dialog = None;
+                self.run(then);
+            }
+            key::B if n > 0 => {
+                let then = d.back.clone();
+                self.dialog = None;
+                self.run(then);
+            }
+            _ => {}
+        }
+    }
+
+    /// Saved consoles, then found ones, then the two ways to add one.
+    pub fn home_found(&self) -> Vec<Found> {
+        self.scan.found.iter().filter(|f| !self.home.iter().any(|c| c.host == f.host)).cloned().collect()
+    }
+
+    fn home_key(&mut self, k: u32) {
+        let found = self.home_found();
+        let (saved, all) = (self.home.len(), self.home.len() + found.len() + 2);
+        match k {
+            key::UP => self.home_cur = (self.home_cur + all - 1) % all,
+            key::DOWN => self.home_cur = (self.home_cur + 1) % all,
+            key::A => {
+                let i = self.home_cur;
+                if i < saved {
+                    let c = self.home[i].clone();
+                    if self.saved_play.keys(&c.host).is_none() {
+                        return self.run(Then::Connect(c));
+                    }
+                    self.menu(named(&c.name).to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
+                } else if let Some(f) = found.get(i - saved) {
+                    self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), key: String::new() }));
+                } else if i == all - 2 {
+                    if !self.scan.busy {
+                        self.scan = Scan { found: Vec::new(), busy: true, ran: false };
+                        self.home_cur = saved;
+                        self.client.find();
+                    }
+                } else {
+                    self.run(Then::AskAddress);
+                }
+            }
+            key::X => {
+                if let Some(c) = self.home.get(self.home_cur).cloned() {
+                    let title = named(&c.name).to_string();
+                    let mut v = vec![
+                        choice("Connect", Then::Connect(c.clone())),
+                        choice("Send the helper", Then::Launch(c.clone())),
+                        danger("Forget this PS5", Then::Forget(c.host.clone())),
+                    ];
+                    if self.saved_play.keys(&c.host).is_some() {
+                        v.insert(0, choice("Remote Play", Then::Play(c.host)));
+                    }
+                    self.menu(title, v);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---- Remote Play
+
+    fn save_play(&self) {
+        self.saved_play.save(&self.client.inner.cfg.dir);
+    }
+
+    /// The settings: name, what it is for, and what it is now.
+    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 10] {
+        let s = &self.saved_play.settings;
+        let on = |v: bool| if v { "On" } else { "Off" }.to_string();
+        [
+            ("Picture", "1080p is sharper, mostly on a TV, and needs a better connection", if s.p1080 { "1080p" } else { "720p" }.into()),
+            ("Frames per second", "30 is easier on a weak connection", if s.fps30 { "30" } else { "60" }.into()),
+            ("Quality", "Lower it when the picture stutters", format!("{} Mbps", s.mbps)),
+            ("Video format", "H.265 looks better at the same rate", if s.hevc { "H.265" } else { "H.264" }.into()),
+            ("A, B, X and Y", "By place: B is Cross. By name: A is Cross", if s.by_label { "By name" } else { "By place" }.into()),
+            ("Vibration", "", on(s.rumble)),
+            ("Motion", "Aim by tilting, in games that can", on(s.motion)),
+            ("Statistics", "Speed and losses in a corner of the game", on(s.stats)),
+            ("Compatible picture", "For a black or broken picture; a little slower", on(s.compatible)),
+            ("Pair again", "When the PS5 refuses this Switch", String::new()),
+        ]
+    }
+
+    fn play_key(&mut self, k: u32) {
+        let n = self.play_rows().len() + 1;
+        match k {
+            key::UP => self.play_cur = (self.play_cur + n - 1) % n,
+            key::DOWN => self.play_cur = (self.play_cur + 1) % n,
+            key::A if self.play_cur == 0 => self.run(Then::Play(self.saved().host)),
+            key::A if self.play_cur == n - 1 => self.run(Then::PairPlay(self.saved().host, false)),
+            key::A | key::RIGHT => self.set_play(true),
+            key::LEFT => self.set_play(false),
+            _ => {}
+        }
+    }
+
+    fn set_play(&mut self, up: bool) {
+        let s = &mut self.saved_play.settings;
+        match self.play_cur {
+            1 => s.p1080 ^= true,
+            2 => s.fps30 ^= true,
+            3 => {
+                let at = RATES.iter().position(|r| *r == s.mbps).unwrap_or(2);
+                s.mbps = RATES[(at + if up { 1 } else { RATES.len() - 1 }) % RATES.len()];
+            }
+            4 => s.hevc ^= true,
+            5 => s.by_label ^= true,
+            6 => s.rumble ^= true,
+            7 => s.motion ^= true,
+            8 => s.stats ^= true,
+            9 => s.compatible ^= true,
+            _ => return,
+        }
+        self.save_play();
+    }
+
+    fn game_menu(&mut self) {
+        let stats = if self.saved_play.settings.stats { "Hide the statistics" } else { "Show the statistics" };
+        self.menu("Remote Play", vec![
+            choice("Back to the game", Then::Nothing),
+            choice("PS button", Then::PressFor(button::PS, 120)),
+            choice("Hold the PS button", Then::PressFor(button::PS, 1500)),
+            choice("Create button", Then::PressFor(button::SHARE, 120)),
+            choice(stats, Then::Stats),
+            danger("Stop Remote Play", Then::StopPlay),
+        ]);
+    }
+
+    fn played(&mut self, e: PlayEvent) {
+        let Some(p) = &mut self.playing else { return };
+        match e {
+            PlayEvent::Step(t) if !p.picture => self.busy("Starting Remote Play", &t, Then::StopPlay),
+            PlayEvent::Step(_) => {}
+            PlayEvent::Passcode(again) => {
+                let text = if again { "That passcode was not right." } else { "The PS5's user has a passcode of four digits." };
+                self.question("Passcode", text, vec![choice("Enter the passcode", Then::EnterPasscode), choice("Cancel", Then::NoPasscode)]);
+            }
+            PlayEvent::Picture => {
+                p.picture = true;
+                self.dialog = None;
+            }
+            PlayEvent::Stats(t) => p.stats = t,
+            PlayEvent::Ended(why) => {
+                self.playing = None;
+                self.dialog = None;
+                if let Some(t) = why {
+                    self.tell("Remote Play ended", t);
+                }
+            }
+        }
+    }
+
+    fn files_key(&mut self, k: u32) {
+        let side = self.active;
+        let p = &mut self.panes[side];
+        let last = p.rows().len().saturating_sub(1);
+        let page = crate::view::ROWS - 1;
+        match k {
+            key::UP => p.cur = if p.cur == 0 { last } else { p.cur - 1 },
+            key::DOWN => p.cur = if p.cur >= last { 0 } else { p.cur + 1 },
+            key::ZL => p.cur = p.cur.saturating_sub(page),
+            key::ZR => p.cur = (p.cur + page).min(last),
+            key::LEFT => self.active = 0,
+            key::RIGHT => self.active = 1,
+            key::B => {
+                if !p.marks.is_empty() {
+                    p.marks.clear();
+                } else {
+                    self.go_up(side);
+                }
+                return;
+            }
+            key::Y => {
+                if !p.at_drives() {
+                    if let Some(n) = p.rows().get(p.cur).map(|e| e.name.clone()) {
+                        if !p.marks.remove(&n) {
+                            p.marks.insert(n);
+                        }
+                        p.cur = (p.cur + 1).min(last);
+                    }
+                }
+            }
+            key::MINUS => {
+                p.list = None;
+                return self.refresh(side);
+            }
+            key::A => {
+                if let Some(Err(_)) = p.list {
+                    p.list = None;
+                    return self.refresh(side);
+                }
+                match p.rows().get(p.cur) {
+                    Some(e) if e.dir && p.marks.is_empty() => {
+                        let to = p.full(&e.name);
+                        self.enter(side, to, None);
+                    }
+                    Some(_) => self.files_menu(),
+                    None => {}
+                }
+                return;
+            }
+            key::X => return self.files_menu(),
+            _ => return,
+        }
+        self.follow(self.active);
+    }
+
+    fn files_menu(&mut self) {
+        let p = &self.panes[self.active];
+        if p.at_drives() || p.list.is_none() {
+            return;
+        }
+        let picked = p.picked();
+        let mut c = Vec::new();
+        let title = match picked.len() {
+            0 => "This folder".to_string(),
+            1 => picked[0].name.clone(),
+            n => format!("{n} selected"),
+        };
+        if !picked.is_empty() {
+            c.push(choice(if p.remote { "Copy to the Switch" } else { "Send to the PS5" }, Then::Send));
+            if picked.len() == 1 {
+                c.push(choice("Rename", Then::Rename));
+            }
+        }
+        c.push(choice("New folder", Then::Mkdir));
+        if !p.rows().is_empty() {
+            c.push(choice("Select all", Then::MarkAll));
+        }
+        c.push(choice("Refresh", Then::Refresh));
+        if !picked.is_empty() {
+            c.push(danger("Delete", Then::AskDelete));
+        }
+        self.menu(title, c);
+    }
+
+    fn transfers_key(&mut self, k: u32) {
+        let all = self.transfers();
+        let n = all.len();
+        self.xfer_cur = self.xfer_cur.min(n.saturating_sub(1));
+        let Some(t) = all.get(self.xfer_cur).cloned() else { return };
+        match k {
+            key::UP => self.xfer_cur = (self.xfer_cur + n - 1) % n,
+            key::DOWN => self.xfer_cur = (self.xfer_cur + 1) % n,
+            key::A => self.run(Then::Toggle(t)),
+            key::X => self.run(Then::AskRemove(t)),
+            key::Y => self.run(Then::ClearDone),
+            _ => {}
+        }
+    }
+
+    fn console_key(&mut self, k: u32) {
+        match k {
+            key::UP | key::DOWN | key::LEFT | key::RIGHT => self.con_cur ^= 1,
+            key::A if self.con_cur == 0 => {
+                let c = self.saved();
+                let working = self.client.inner.queue.running();
+                let text = if working { "The running transfer pauses, and goes on by itself afterwards." } else { "This restarts the helper on the PS5. It takes about half a minute." };
+                self.question("Send the helper again?", text, vec![choice("Send", Then::Launch(c)), choice("Cancel", Then::Nothing)]);
+            }
+            key::A => self.run(Then::Disconnect),
+            key::MINUS => self.show(Tab::Console),
+            _ => {}
+        }
+    }
+
+    /// The connected console as it is saved, with its key.
+    fn saved(&self) -> Console {
+        let host = self.linked.as_ref().map_or("", |c| &c.host);
+        self.home.iter().find(|c| c.host == host).cloned().unwrap_or(Console { host: host.into(), ..Default::default() })
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| r.has(x, y)).map(|(_, h)| *h)
+    }
+
+    fn touched(&mut self, now: Option<(f32, f32)>) {
+        match (now, self.press.take()) {
+            (Some(at), None) => self.press = Some(Press { from: at, at, ms: self.ms, moved: false, used: false }),
+            (Some(at), Some(mut p)) => {
+                p.moved |= (at.0 - p.from.0).hypot(at.1 - p.from.1) > 14.0;
+                let dy = at.1 - p.at.1;
+                if p.moved && !p.used && self.dialog.is_none() && self.linked.is_some() && self.tab == Tab::Files {
+                    if let Some(Hit::Row(s, _) | Hit::Pane(s)) = self.hit(p.from.0, p.from.1) {
+                        let max = (self.panes[s].rows().len() as f32 - crate::view::ROWS as f32).max(0.0);
+                        self.panes[s].top = (self.panes[s].top - dy / crate::view::ROW_H).clamp(0.0, max);
+                        self.dirty |= dy != 0.0;
+                    }
+                }
+                if !p.moved && !p.used && self.ms >= p.ms + 550 && self.dialog.is_none() {
+                    if let Some(h @ (Hit::Row(..) | Hit::Item(_))) = self.hit(p.from.0, p.from.1) {
+                        p.used = true;
+                        self.point(h);
+                        self.key(key::X);
+                        self.dirty = true;
+                    }
+                }
+                p.at = at;
+                self.press = Some(p);
+            }
+            (None, Some(p)) if !p.moved && !p.used => {
+                if let Some(h) = self.hit(p.from.0, p.from.1) {
+                    self.tap(h);
+                    self.dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves the cursor to what is touched.
+    fn point(&mut self, h: Hit) {
+        match h {
+            Hit::Row(s, i) => {
+                self.active = s;
+                self.panes[s].cur = i;
+            }
+            Hit::Pane(s) => self.active = s,
+            Hit::Item(i) => match (self.linked.is_some(), self.tab) {
+                (false, _) => self.home_cur = i,
+                (_, Tab::Play) => self.play_cur = i,
+                (_, Tab::Transfers) => self.xfer_cur = i,
+                _ => self.con_cur = i,
+            },
+            Hit::Option(i) => {
+                if let Some(d) = &mut self.dialog {
+                    d.cur = i;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tap(&mut self, h: Hit) {
+        self.point(h);
+        match h {
+            Hit::Key(k) => self.key(k),
+            Hit::Tab(t) => self.show(t),
+            // While choosing, a tap marks; otherwise it opens.
+            Hit::Row(s, _) if !self.panes[s].marks.is_empty() => {
+                let (cur, top) = (self.panes[s].cur, self.panes[s].top);
+                self.key(key::Y);
+                (self.panes[s].cur, self.panes[s].top) = (cur, top);
+            }
+            Hit::Row(..) | Hit::Item(_) | Hit::Option(_) => self.key(key::A),
+            Hit::Outside => {
+                if self.dialog.as_ref().is_some_and(|d| d.menu) {
+                    self.key(key::B);
+                }
+            }
+            Hit::Pane(_) => {}
+        }
+    }
+
+    // ---- what the choices do
+
+    fn run(&mut self, t: Then) {
+        match t {
+            Then::Nothing => {}
+            Then::Connect(c) => {
+                self.busy("Connecting", &format!("Asking {}", c.host), Then::GiveUp);
+                self.trying = Some(c.clone());
+                self.client.connect(c);
+            }
+            Then::Launch(c) => {
+                self.busy("Starting the helper on the PS5", "Looking for the PS5's program loader", Then::Nothing);
+                self.trying = Some(c.clone());
+                self.client.launch(c);
+            }
+            Then::Trust => {
+                self.busy("Connecting", "", Then::GiveUp);
+                self.client.trust();
+            }
+            Then::EnterCode => self.type_in(Ask::Code, "Enter the code on the PS5's screen", String::new(), 1, 6),
+            Then::GiveUp => {
+                self.trying = None;
+                self.client.drop_pending();
+            }
+            Then::AskAddress => {
+                let near = crate::sys::ip().map_or(String::new(), |ip| {
+                    let [a, b, c, _] = ip.octets();
+                    format!("{a}.{b}.{c}.")
+                });
+                self.type_in(Ask::Address, "The PS5's address (Settings > Network)", near, 2, 15);
+            }
+            Then::Forget(host) => {
+                self.client.forget_console(&host);
+                self.saved_play.consoles.retain(|k| k.host != host);
+                self.save_play();
+                self.home = self.client.inner.consoles();
+                self.home_cur = 0;
+            }
+            Then::Send => self.copy(),
+            Then::Copy(jobs) => {
+                let (n, up) = (jobs.len(), jobs[0].up);
+                self.panes[self.active].marks.clear();
+                let name = jobs[0].name.clone();
+                jobs.into_iter().for_each(|j| self.client.inner.queue.add(j));
+                let what = if n == 1 { name } else { format!("{n} items") };
+                self.say(if up { format!("Sending {what}") } else { format!("Copying {what}") }, false);
+            }
+            Then::Mkdir => self.type_in(Ask::Mkdir(self.active), "Name of the new folder", String::new(), 0, 200),
+            Then::Rename => {
+                let p = &self.panes[self.active];
+                if let Some(e) = p.picked().first() {
+                    self.type_in(Ask::Rename(self.active, e.name.clone()), "New name", e.name.clone(), 0, 200);
+                }
+            }
+            Then::AskDelete => self.ask_delete(),
+            Then::Delete(remote, paths) => {
+                self.busy("Deleting", "", if remote { Then::StopDelete } else { Then::Nothing });
+                self.client.delete(remote, paths);
+            }
+            Then::StopDelete => {
+                self.client.inner.op_cancel.store(true, Ordering::Relaxed);
+                self.busy("Stopping", "", Then::Nothing);
+            }
+            Then::MarkAll => {
+                let p = &mut self.panes[self.active];
+                p.marks = p.rows().iter().map(|e| e.name.clone()).collect();
+            }
+            Then::Refresh => self.refresh(self.active),
+            Then::Toggle(t) => {
+                let q = &self.client.inner.queue;
+                match t.state() {
+                    State::Paused | State::Failed(_) => {
+                        if self.linked.as_ref().is_some_and(|c| c.host == t.job().host) {
+                            q.resume(&t);
+                        } else {
+                            self.say(format!("This transfer is with the PS5 at {}.", t.job().host), true);
+                        }
+                    }
+                    _ => q.pause(&t),
+                }
+            }
+            Then::AskRemove(t) => {
+                if t.state() == State::Done {
+                    return self.run(Then::Remove(t));
+                }
+                let where_ = if t.job().up { "on the PS5" } else { "on the SD card" };
+                self.question(format!("Cancel {}?", t.job().name), format!("What was copied so far {where_} is deleted."), vec![danger("Cancel the transfer", Then::Remove(t)), choice("Keep it", Then::Nothing)]);
+            }
+            Then::Remove(t) => self.client.remove(&t),
+            Then::ClearDone => {
+                self.client.inner.queue.clear_done();
+                self.xfer_cur = 0;
+            }
+            Then::Disconnect => {
+                self.client.inner.queue.pause_all();
+                self.client.disconnect();
+                self.linked = None;
+                self.home = self.client.inner.consoles();
+                self.home_cur = 0;
+            }
+            Then::Quit => self.quit = true,
+            Then::Play(host) => {
+                if self.playing.is_some() {
+                    return;
+                }
+                let Some(k) = self.saved_play.keys(&host).cloned() else { return self.run(Then::PairPlay(host, false)) };
+                self.busy("Starting Remote Play", "", Then::StopPlay);
+                let tx = self.client.inner.tx.clone();
+                match Play::start(&k, self.saved_play.settings.clone(), self.machine.clone(), move |e| drop(tx.send(Event::Play(e)))) {
+                    Ok(play) => self.playing = Some(Playing { play, picture: false, stats: String::new() }),
+                    Err(t) => self.tell("Remote Play did not start", t),
+                }
+            }
+            Then::PairPlay(host, turn_on) => {
+                if self.linked.is_none() {
+                    return self.tell("Not paired for Remote Play", "Connect to the PS5 first. Pairing goes through its helper.");
+                }
+                self.busy("Pairing for Remote Play", "This is needed only once.", Then::Nothing);
+                self.client.pair_play(host, turn_on);
+            }
+            Then::EnterPasscode => self.type_in(Ask::Passcode, "The passcode of the PS5's user", String::new(), 1, 4),
+            Then::NoPasscode => self.passcode(None),
+            Then::PressFor(b, ms) => {
+                if let Some(p) = &self.playing {
+                    p.play.press(b, ms);
+                }
+            }
+            Then::Stats => {
+                self.saved_play.settings.stats ^= true;
+                self.save_play();
+            }
+            Then::StopPlay => {
+                if let Some(p) = &self.playing {
+                    p.play.stop();
+                    self.busy("Stopping Remote Play", "", Then::Nothing);
+                }
+            }
+        }
+    }
+
+    fn passcode(&mut self, p: Option<String>) {
+        if let Some(play) = &self.playing {
+            play.play.passcode(p);
+            self.busy("Starting Remote Play", "", Then::StopPlay);
+        }
+    }
+
+    fn copy(&mut self) {
+        let (from, to) = (&self.panes[self.active], &self.panes[1 - self.active]);
+        if to.at_drives() {
+            return self.tell("Where to?", "First open the folder on the PS5 that it should go into, on the right.");
+        }
+        if to.remote && self.volumes.iter().any(|v| !v.writable && under(&to.path, &v.path)) {
+            return self.tell("Read only", "That drive on the PS5 cannot be written to.");
+        }
+        let host = self.linked.as_ref().map_or(String::new(), |c| c.host.clone());
+        let jobs: Vec<Job> = from.picked().into_iter().map(|e| Job {
+            id: String::new(),
+            up: to.remote,
+            host: host.clone(),
+            from: from.full(&e.name),
+            to: to.full(&e.name),
+            name: e.name,
+            dir: e.dir,
+            skip: false,
+            bytes: e.size,
+            done_bytes: 0,
+        }).collect();
+        if jobs.is_empty() {
+            return;
+        }
+        if !to.remote {
+            if let Some(j) = jobs.iter().find(|j| crate::sys::bad_name(&j.name)) {
+                let t = format!("The SD card cannot hold the name “{}”. Rename it first.", j.name);
+                return self.tell("That name does not fit", t);
+            }
+        }
+        let clash = |j: &Job| self.transfers().iter().any(|t| t.state() != State::Done && t.job().to == j.to && t.job().up == j.up);
+        if jobs.iter().any(clash) {
+            return self.tell("Already on the list", "Something is being copied to that place already. See Transfers.");
+        }
+        self.tag += 1;
+        self.client.exists(self.tag, to.remote, jobs.iter().map(|j| j.to.clone()).collect());
+        self.check = Some((self.tag, jobs));
+    }
+
+    fn ask_delete(&mut self) {
+        let p = &self.panes[self.active];
+        let picked = p.picked();
+        let paths: Vec<String> = picked.iter().map(|e| p.full(&e.name)).collect();
+        let Some(first) = picked.first() else { return };
+        let title = if picked.len() == 1 { format!("Delete {}?", first.name) } else { format!("Delete {} items?", picked.len()) };
+        let mut text = match (picked.len(), first.dir) {
+            (1, true) => "The folder and everything in it".to_string(),
+            (1, false) => format!("The file ({})", size_text(first.size)),
+            _ => "All of them, with everything inside,".into(),
+        };
+        text += if p.remote { " will be gone from the PS5 for good." } else { " will be gone from the SD card for good." };
+        if !p.remote && paths.iter().any(|p| crate::local::is_system(p)) {
+            text += "\nWarning: your Switch's games, saves or homebrew setup may need this. Without it the Switch may no longer start as it does now.";
+        }
+        self.question(title, text, vec![danger("Delete", Then::Delete(p.remote, paths)), choice("Cancel", Then::Nothing)]);
+    }
+
+    // ---- the keyboard
+
+    fn type_in(&mut self, a: Ask, title: &str, initial: String, kind: u32, max: u32) {
+        self.ask = Some((a, Keyboard { title: title.into(), initial, kind, max }));
+    }
+
+    /// What to show; the answer comes back through [`App::typed`].
+    pub fn keyboard(&mut self) -> Option<Keyboard> {
+        let (a, k) = self.ask.take()?;
+        self.typing = Some(a);
+        Some(k)
+    }
+
+    pub fn typed(&mut self, text: Option<String>) {
+        self.dirty = true;
+        let (Some(a), text) = (self.typing.take(), text.map(|t| t.trim().to_string())) else { return };
+        let Some(text) = text.filter(|t| !t.is_empty()) else {
+            match a {
+                Ask::Code => self.run(Then::GiveUp),
+                Ask::Passcode => self.passcode(None),
+                _ => {}
+            }
+            return;
+        };
+        match a {
+            Ask::Passcode if text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit()) => self.passcode(Some(text)),
+            Ask::Passcode => self.question("The passcode has four digits", "", vec![choice("Enter the passcode", Then::EnterPasscode), choice("Cancel", Then::NoPasscode)]),
+            Ask::Code => match text.parse::<u32>() {
+                Ok(n) if text.len() == 6 => {
+                    self.busy("Pairing", "", Then::GiveUp);
+                    self.client.pair(n);
+                }
+                _ => {
+                    self.question("The code has six digits", "Look at the PS5's screen for it.", vec![choice("Enter the code", Then::EnterCode), choice("Cancel", Then::GiveUp)]);
+                }
+            },
+            Ask::Address => match text.parse::<std::net::Ipv4Addr>() {
+                Ok(ip) => {
+                    let host = ip.to_string();
+                    let c = self.home.iter().find(|c| c.host == host).cloned().unwrap_or(Console { host, ..Default::default() });
+                    self.run(Then::Connect(c));
+                }
+                Err(_) => self.question("That is no address", format!("“{text}” does not look like 192.168.1.20. The PS5 shows its address under Settings > Network > View Connection Status."), vec![choice("Type it again", Then::AskAddress), choice("Cancel", Then::Nothing)]),
+            },
+            Ask::Mkdir(s) | Ask::Rename(s, _) if text.contains('/') || text == "." || text == ".." || (s == 0 && crate::sys::bad_name(&text)) => {
+                self.tell("That name does not work", "A name cannot hold / and, on the SD card, none of \\ : * ? \" < > | and no dot at the end.");
+            }
+            Ask::Mkdir(s) => {
+                self.panes[s].want = Some(text.clone());
+                let path = self.panes[s].full(&text);
+                self.panes[s].list = None;
+                self.busy("Making the folder", "", Then::Nothing);
+                self.client.mkdir(s == 1, path);
+            }
+            Ask::Rename(_, old) if old == text => {}
+            Ask::Rename(s, old) => {
+                let p = &mut self.panes[s];
+                let (from, to) = (p.full(&old), p.full(&text));
+                p.want = Some(text);
+                p.list = None;
+                self.busy("Renaming", "", Then::Nothing);
+                self.client.rename(s == 1, from, to);
+            }
+        }
+    }
+}
+
+pub fn named(name: &str) -> &str {
+    if name.is_empty() { "the PS5" } else { name }
+}
+
+fn parent(p: &str) -> String {
+    match p.trim_end_matches('/').rsplit_once('/') {
+        Some(("", _)) | None => "/".into(),
+        Some((d, _)) => d.into(),
+    }
+}
+
+fn under(p: &str, dir: &str) -> bool {
+    p.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}

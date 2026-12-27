@@ -1,0 +1,23 @@
+{
+  "arch": "aarch64",
+  "cpu": "cortex-a57",
+  "crt-objects-fallback": "false",
+  "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+  "env": "newlib",
+  "exe-suffix": ".elf",
+  "features": "+v8a,+neon,+crc,+aes,+sha2,+reserve-x18",
+  "has-thread-local": true,
+  "linker": "aarch64-none-elf-gcc",
+  "linker-flavor": "gnu-cc",
+  "llvm-target": "aarch64-unknown-none-elf",
+  "max-atomic-width": 128,
+  "os": "horizon",
+  "panic-strategy": "abort",
+  "position-independent-executables": true,
+  "relocation-model": "pic",
+  "relro-level": "off",
+  "target-family": ["unix"],
+  "target-pointer-width": 64,
+  "tls-model": "emulated",
+  "vendor": "nintendo"
+}

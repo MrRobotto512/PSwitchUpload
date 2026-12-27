@@ -1,0 +1,10 @@
+# Built
+/dist/
+/romfs/*.dksh
+/romfs/ps5upload.elf
+target/
+__pycache__/
+
+# Never
+*.keys
+remoteplay.json
