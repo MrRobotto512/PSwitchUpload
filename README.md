@@ -58,6 +58,9 @@ You need a Switch with Atmosphère, and a jailbroken PS5. Take one of these from
   opening any installed game, then choose PS5Upload. From the Album it gets much less memory, and
   Remote Play may not start.
 
+**Updating the NSP:** delete the old version from the HOME Menu first, then install the new one. Keep
+`/switch/ps5upload` on the SD card: it holds your pairing and settings.
+
 ## First time
 
 1. Turn the PS5 on and jailbreak it as usual, with an ELF loader running (port 9021). Both consoles
