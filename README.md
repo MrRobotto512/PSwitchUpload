@@ -7,9 +7,6 @@
 **Play your PS5 on your Switch, and move files between them.**<br>
 A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https://github.com/phantomptr/ps5upload).
 
-[![Release](https://img.shields.io/github/v/release/MrRobotto512/PSwitchUpload?label=release&color=0a72ea)](https://github.com/MrRobotto512/PSwitchUpload/releases/latest)
-[![Licence](https://img.shields.io/badge/licence-AGPL--3.0-0a72ea)](LICENSE)
-
 **[Download](https://github.com/MrRobotto512/PSwitchUpload/releases/latest)** ·
 [Install](#install) · [First time](#first-time) · [Controls](#controls-while-playing) · [Problems](#if-something-is-wrong)
 
