@@ -9,7 +9,7 @@ code /.x/state/code
 settle
 wait 200
 shot 41-play
-press DOWN 3
+press DOWN 4
 press A
 press DOWN 5
 press A
@@ -17,7 +17,7 @@ shot 42-settings
 press LEFT
 press UP 5
 press LEFT
-press UP 3
+press UP 4
 press A
 until Turn on Remote Play
 shot 43-turn-on
@@ -35,14 +35,14 @@ wait 150
 pad
 shot 45-menu
 press DOWN
-press A
+press B
 wait 400
 pressed 80 ae
 pad PLUS MINUS
 wait 150
 pad
 press DOWN 4
-press A
+press B
 wait 1200
 shot 46-stats
 pad PLUS MINUS
@@ -50,11 +50,11 @@ wait 150
 pad
 shown Remote Play
 press DOWN 5
-press A
+press B
 game off
 settle
 ps5 off
-press DOWN 11
+press DOWN 12
 shot 47-back
 press R 3
 press DOWN

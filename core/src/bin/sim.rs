@@ -24,8 +24,12 @@ fn main() {
     let t0 = Instant::now();
     // The dialog on the screen, which must be the one the app has open.
     let on_screen = std::cell::RefCell::new(None);
+    let docked = std::cell::Cell::new(false);
     let step = |app: &mut App, cv: &mut Canvas, down: u32, touch: Option<(f32, f32)>| {
-        let f = app.update(Input { down, touch, ms: t0.elapsed().as_millis() as u64 + 1000 });
+        if !app.in_game() {
+            bench.kbps.store(app.saved_play.video(docked.get()).mbps * 1000, std::sync::atomic::Ordering::SeqCst);
+        }
+        let f = app.update(Input { down, touch, docked: docked.get(), ms: t0.elapsed().as_millis() as u64 + 1000 });
         if f & DRAW != 0 {
             view::draw(app, cv);
             *on_screen.borrow_mut() = app.dialog.as_ref().map(|d| d.title.clone());
@@ -107,6 +111,15 @@ fn main() {
                     step(&mut app, &mut cv, 0, None);
                     assert!(Instant::now() < end, "never came: {line}; showing: {:?}", app.dialog.as_ref().map(|d| (&d.title, &d.text)));
                 }
+            }
+            // The Switch goes into the dock, or out of it: `dock on`, `dock off`.
+            "dock" => docked.set(rest == "on"),
+            // What the PS5 was last asked to send: `asked 1920 hevc 20000 2`, the last for how many times.
+            "asked" => {
+                let (l, n) = (ps5.as_ref().unwrap().seen.launch.lock().unwrap().clone(), ps5.as_ref().unwrap().seen.sessions.load(std::sync::atomic::Ordering::SeqCst));
+                let w: Vec<&str> = rest.split(' ').collect();
+                let all = [format!("\"width\":{}", w[0]), format!("\"videoCodec\":\"{}\"", w[1]), format!("\"bwKbpsSent\":{}", w[2])];
+                assert!(all.iter().all(|a| l.contains(a)) && n.to_string() == w[3], "{line}: {n} times, {l}");
             }
             "pressed" => {
                 let code: Vec<u8> = rest.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();

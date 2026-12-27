@@ -129,11 +129,11 @@ pub extern "C" fn ps5nx_no_screen() {
     with((), |a, _| a.no_screen());
 }
 
-/// `x` < 0: no finger on the screen. Returns the flags of `app.rs`.
+/// `x` < 0: no finger on the screen. `docked`: not 0 with the picture on a TV. Returns the flags of `app.rs`.
 #[no_mangle]
-pub extern "C" fn ps5nx_update(down: u32, x: i32, y: i32, ms: u64) -> u32 {
+pub extern "C" fn ps5nx_update(down: u32, x: i32, y: i32, docked: i32, ms: u64) -> u32 {
     let touch = (x >= 0).then_some((x as f32, y as f32));
-    with(crate::app::QUIT, |a, _| a.update(Input { down, touch, ms }))
+    with(crate::app::QUIT, |a, _| a.update(Input { down, touch, docked: docked != 0, ms }))
 }
 
 /// # Safety

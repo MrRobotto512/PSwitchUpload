@@ -33,7 +33,7 @@ typedef struct { char title[128]; char initial[512]; uint32_t kind; uint32_t max
 
 // Rust.
 int ps5nx_start(const char *dir, const char *elf, const ps5nx_font_t *fonts, size_t n, int light);
-uint32_t ps5nx_update(uint32_t down, int x, int y, uint64_t ms);
+uint32_t ps5nx_update(uint32_t down, int x, int y, int docked, uint64_t ms);
 void ps5nx_draw(void *to, uint32_t stride);
 int ps5nx_keyboard(ps5nx_keyboard_t *out);
 void ps5nx_typed(const char *text);

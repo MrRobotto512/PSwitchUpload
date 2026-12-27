@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::app::key;
-use crate::play::{Keys, Pad, Play, PlayEvent, Settings};
+use crate::play::{Video, Keys, Pad, Play, PlayEvent, Settings};
 use crate::rp_regist::register;
 use crate::rp_stream::proto::kind;
 use crate::standin::{Bench, Console, Options, ACCOUNT, PIN};
@@ -25,7 +25,7 @@ struct Run {
 
 fn go(ip: &str, o: Options, set: Settings) -> Run {
     let ps5 = Console::start(ip, o);
-    let bench = Bench::new(set.mbps * 1000, if set.fps30 { 30 } else { 60 });
+    let bench = Bench::new(set.video.mbps * 1000, if set.video.fps30 { 30 } else { 60 });
     let (tx, rx) = channel();
     let play = Play::start(&keys(ip), set, bench.clone(), move |e| drop(tx.send(e))).unwrap();
     Run { ps5, bench, play: Some(play), rx }
@@ -108,7 +108,7 @@ fn a_session_shows_every_picture_plays_the_sound_and_passes_the_buttons() {
 
 #[test]
 fn lost_packets_are_rebuilt_and_a_keyframe_repairs_the_rest() {
-    let mut r = go("127.0.0.32", Options { loss: 5, ..Default::default() }, Settings { p1080: true, hevc: false, mbps: 15, ..Default::default() });
+    let mut r = go("127.0.0.32", Options { loss: 5, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
     r.picture(8);
     r.wait(4000);
     r.stop();
@@ -121,7 +121,7 @@ fn lost_packets_are_rebuilt_and_a_keyframe_repairs_the_rest() {
 
 #[test]
 fn a_resting_ps5_is_woken_and_its_passcode_asked_for() {
-    let mut r = go("127.0.0.33", Options { asleep: true, passcode: Some("1234".into()), ..Default::default() }, Settings { hevc: true, fps30: true, ..Default::default() });
+    let mut r = go("127.0.0.33", Options { asleep: true, passcode: Some("1234".into()), ..Default::default() }, Settings { video: Video { hevc: true, fps30: true, ..Default::default() }, ..Default::default() });
     r.until(5, |e| matches!(e, PlayEvent::Step(t) if t.starts_with("Waking")).then_some(()));
     assert!(!r.until(20, |e| if let PlayEvent::Passcode(again) = e { Some(*again) } else { None }));
     r.play.as_ref().unwrap().passcode(Some("9999".into()));

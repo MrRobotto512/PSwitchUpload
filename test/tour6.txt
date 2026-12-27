@@ -1,0 +1,89 @@
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+shot 80-handheld
+dock on
+wait 50
+shot 81-docked
+press DOWN
+press A
+press DOWN 3
+press A
+shot 82-handheld-changed
+press UP 3
+press A
+press UP
+press A
+until Turn on Remote Play
+press A
+game on
+wait 1600
+asked 1920 hevc 20000 1
+dock off
+wait 1800
+shown The Switch is out of the dock
+shot 83-undocked
+press B
+wait 200
+pad PLUS MINUS
+wait 150
+pad
+shot 84-menu
+press DOWN 5
+press B
+shot 85-reconnecting
+game off
+game on
+wait 1600
+asked 1280 avc 15000 2
+dock on
+wait 1800
+shown The Switch is docked
+dock off
+wait 1700
+shot 86-back-as-it-was
+dock on
+wait 1800
+shown The Switch is docked
+press UP
+press B
+game off
+game on
+wait 1600
+asked 1920 hevc 20000 3
+pad PLUS MINUS
+wait 150
+pad
+shown Remote Play
+press DOWN 5
+press B
+game off
+settle
+press DOWN 6
+press A
+press UP 6
+press A
+game on
+wait 1600
+pad PLUS MINUS
+wait 150
+pad
+shot 87-by-name
+press DOWN 5
+press B
+wait 100
+pad PLUS MINUS
+wait 150
+pad
+shown Remote Play
+press DOWN 5
+press A
+game off
+settle

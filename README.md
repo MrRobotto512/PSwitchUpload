@@ -17,6 +17,8 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 ## What it does
 
 - **Remote Play**: 720p or 1080p, up to 60 frames per second, with sound, vibration, motion and the touchscreen as touchpad
+- **Docked and handheld settings**: 1080p for the TV, 720p in your hands, or whatever you set
+  for each. The app changes over by itself, and offers a quick reconnect when you dock during a game
 - **Wakes the PS5** from rest mode, when its power settings allow it
 - **A portal** that swirls while the PS5 connects, then opens onto the game
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
@@ -100,7 +102,7 @@ internet and being turned on from the network.
 | + | Options |
 | − | Touchpad click |
 | Touchscreen | Touchpad; a short tap clicks it there |
-| − and + together | Menu: PS button, Create button, statistics, stop |
+| − and + together | Menu: PS button, Create button, statistics, stop. There, too, B is Cross: B chooses, A goes back |
 
 ## If something is wrong
 

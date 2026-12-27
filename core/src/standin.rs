@@ -680,7 +680,8 @@ impl Drop for Restore<'_> {
 /// A Switch without a screen: checks what it is given.
 #[derive(Default)]
 pub struct Bench {
-    pub kbps: u32,
+    /// What was asked for, which the pictures' sizes must fit.
+    pub kbps: AtomicU32,
     pub fps: u32,
     pub opened: Mutex<Vec<(bool, u32, u32, bool)>>,
     pub pictures: Mutex<Vec<(u32, bool)>>,
@@ -697,7 +698,7 @@ pub struct Bench {
 
 impl Bench {
     pub fn new(kbps: u32, fps: u32) -> Arc<Self> {
-        Arc::new(Bench { kbps, fps, ..Default::default() })
+        Arc::new(Bench { kbps: kbps.into(), fps, ..Default::default() })
     }
 }
 
@@ -714,7 +715,7 @@ impl Machine for Bench {
         if self.pictures.lock().unwrap().is_empty() && !au.starts_with(HEADER) {
             self.damaged.lock().unwrap().push("the first picture came without the header".into());
         }
-        match check_picture(au, self.kbps, self.fps) {
+        match check_picture(au, self.kbps.load(SeqCst), self.fps) {
             Ok(p) => self.pictures.lock().unwrap().push(p),
             Err(e) => self.damaged.lock().unwrap().push(e),
         }

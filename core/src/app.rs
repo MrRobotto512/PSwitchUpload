@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::client::{join, Client, Console, Entry, Event, Hardware, Volume};
 use crate::discover::Found;
 use crate::gfx::Rect;
-use crate::play::{Machine, Play, PlayEvent, Saved, RATES};
+use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
 use crate::portal::{Scene, CLOSE, OPEN};
 use crate::rp_stream::button;
 use crate::update::{newer, Release, VERSION};
@@ -37,6 +37,8 @@ pub struct Input {
     /// Newly pressed; held directions repeat.
     pub down: u32,
     pub touch: Option<(f32, f32)>,
+    /// In the dock, with the picture on a TV.
+    pub docked: bool,
     pub ms: u64,
 }
 
@@ -102,6 +104,8 @@ pub enum Then {
     NoPasscode,
     PressFor(u32, u64),
     Stats,
+    /// Remote Play once more, with the settings for where the Switch is now.
+    Reconnect,
     StopPlay,
     CheckUpdate,
     Update(Release),
@@ -197,6 +201,13 @@ impl Pane {
 /// A Remote Play session, from the first question to the PS5 on.
 struct Playing {
     play: Play,
+    host: String,
+    /// What the PS5 was asked for.
+    video: Video,
+    /// Whether the person was asked about the other settings since the dock last changed.
+    asked: bool,
+    /// Starts again as soon as it has ended.
+    again: bool,
     /// The game is on the screen.
     picture: bool,
     stats: String,
@@ -271,6 +282,10 @@ pub struct App {
     pub saved_play: Saved,
     pub play_cur: usize,
     playing: Option<Playing>,
+    pub docked: bool,
+    docked_at: u64,
+    /// Whose settings the Play tab shows.
+    pub play_docked: bool,
     overlaid: bool,
     /// Asking for or fetching a new version, with the way to stop it.
     updating: Option<Arc<AtomicBool>>,
@@ -322,6 +337,9 @@ impl App {
             saved_play,
             play_cur: 0,
             playing: None,
+            docked: false,
+            docked_at: 0,
+            play_docked: false,
             overlaid: false,
             updating: None,
             installing: false,
@@ -334,6 +352,15 @@ impl App {
         // Opening a screen takes a moment the portal is not to skip.
         let step = i.ms.saturating_sub(self.ms).min(34) as f32;
         self.ms = i.ms;
+        if i.docked != self.docked {
+            (self.docked, self.docked_at, self.play_docked) = (i.docked, i.ms, i.docked);
+            if let Some(p) = &mut self.playing {
+                if std::mem::take(&mut p.asked) && self.dialog.as_ref().is_some_and(|d| d.choices.iter().any(|c| matches!(c.then, Then::Reconnect))) {
+                    self.dialog = None;
+                }
+            }
+            self.dirty = true;
+        }
         while let Ok(e) = self.rx.try_recv() {
             self.event(e);
             self.dirty = true;
@@ -341,13 +368,16 @@ impl App {
         if self.playing.as_ref().is_some_and(|p| p.play.menu_asked()) && self.in_game() && self.dialog.is_none() {
             self.game_menu();
         }
+        self.ask_dock();
         // While the game has the buttons, they are not for the app.
         if self.in_game() && self.dialog.is_none() {
             self.press = None;
         } else {
             for k in 0..32 {
                 if i.down >> k & 1 == 1 {
-                    self.key(1 << k);
+                    let (yes, no) = self.yes_no();
+                    let k = 1 << k;
+                    self.key(if k == yes { key::A } else if k == no { key::B } else { k });
                     self.dirty = true;
                 }
             }
@@ -431,6 +461,12 @@ impl App {
             Some(s) => Some(Scene::Closing((s / CLOSE).min(1.0))),
             None => (p.open < OPEN && self.dialog.is_none()).then(|| Scene::Opening(p.open / OPEN)),
         }
+    }
+
+    /// The buttons that choose and go back. Over the game they are where the game has Cross and
+    /// Circle.
+    pub fn yes_no(&self) -> (u32, u32) {
+        if self.in_game() && !self.saved_play.settings.by_label { (key::B, key::A) } else { (key::A, key::B) }
     }
 
     pub fn playing_with(&self) -> &str {
@@ -904,14 +940,16 @@ impl App {
     }
 
     /// The settings: name, what it is for, and what it is now.
-    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 10] {
+    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 11] {
         let s = &self.saved_play.settings;
+        let v = self.saved_play.video(self.play_docked);
         let on = |v: bool| if v { "On" } else { "Off" }.to_string();
         [
-            ("Picture", "1080p is sharper, mostly on a TV, and needs a better connection", if s.p1080 { "1080p" } else { "720p" }.into()),
-            ("Frames per second", "30 is easier on a weak connection", if s.fps30 { "30" } else { "60" }.into()),
-            ("Quality", "Lower it when the picture stutters", format!("{} Mbps", s.mbps)),
-            ("Video format", "H.265 looks better at the same rate", if s.hevc { "H.265" } else { "H.264" }.into()),
+            ("Settings for", "The next four rows. In the dock the app changes over by itself", format!("{}{}", if self.play_docked { "Docked" } else { "Handheld" }, if self.play_docked == self.docked { " (now)" } else { "" })),
+            ("Picture", "1080p is sharper, mostly on a TV, and needs a better connection", if v.p1080 { "1080p" } else { "720p" }.into()),
+            ("Frames per second", "30 is easier on a weak connection", if v.fps30 { "30" } else { "60" }.into()),
+            ("Quality", "Lower it when the picture stutters", format!("{} Mbps", v.mbps)),
+            ("Video format", "H.265 looks better at the same rate", if v.hevc { "H.265" } else { "H.264" }.into()),
             ("A, B, X and Y", "By place: B is Cross. By name: A is Cross", if s.by_label { "By name" } else { "By place" }.into()),
             ("Vibration", "", on(s.rumble)),
             ("Motion", "Aim by tilting, in games that can", on(s.motion)),
@@ -935,23 +973,56 @@ impl App {
     }
 
     fn set_play(&mut self, up: bool) {
+        if self.play_cur == 1 {
+            self.play_docked ^= true;
+            return;
+        }
+        let v = self.saved_play.video_mut(self.play_docked);
+        match self.play_cur {
+            2 => v.p1080 ^= true,
+            3 => v.fps30 ^= true,
+            4 => {
+                let at = RATES.iter().position(|r| *r == v.mbps).unwrap_or(2);
+                v.mbps = RATES[(at + if up { 1 } else { RATES.len() - 1 }) % RATES.len()];
+            }
+            5 => v.hevc ^= true,
+            _ => {}
+        }
         let s = &mut self.saved_play.settings;
         match self.play_cur {
-            1 => s.p1080 ^= true,
-            2 => s.fps30 ^= true,
-            3 => {
-                let at = RATES.iter().position(|r| *r == s.mbps).unwrap_or(2);
-                s.mbps = RATES[(at + if up { 1 } else { RATES.len() - 1 }) % RATES.len()];
-            }
-            4 => s.hevc ^= true,
-            5 => s.by_label ^= true,
-            6 => s.rumble ^= true,
-            7 => s.motion ^= true,
-            8 => s.stats ^= true,
-            9 => s.compatible ^= true,
+            2..=5 => {}
+            6 => s.by_label ^= true,
+            7 => s.rumble ^= true,
+            8 => s.motion ^= true,
+            9 => s.stats ^= true,
+            10 => s.compatible ^= true,
             _ => return,
         }
         self.save_play();
+    }
+
+    /// The settings that go with the dock are not the ones the game came with.
+    fn other_video(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.picture && p.shut.is_none() && p.video != *self.saved_play.video(self.docked))
+    }
+
+    /// The Switch went into the dock or out of it during a game. The size of the picture is
+    /// settled when a session starts, so other settings need a new one.
+    fn ask_dock(&mut self) {
+        // The controllers are moving to other hands or rails: a moment first.
+        if self.dialog.is_some() || self.docked_at == 0 || self.ms < self.docked_at + 1500 || !self.other_video() {
+            return;
+        }
+        let Some(p) = self.playing.as_mut().filter(|p| !p.asked && p.open >= OPEN) else { return };
+        p.asked = true;
+        let v = self.saved_play.video(self.docked);
+        let text = format!("The settings for {} are {} at {} Mbps. Changing to them takes a short reconnect; the game on the PS5 goes on.", if self.docked { "the dock" } else { "handheld" }, if v.p1080 { "1080p" } else { "720p" }, v.mbps);
+        self.question(if self.docked { "The Switch is docked" } else { "The Switch is out of the dock" }, text, vec![choice("Reconnect", Then::Reconnect), choice("Keep playing", Then::Nothing)]);
+        // Whoever is pressing buttons in the game keeps playing.
+        if let Some(d) = &mut self.dialog {
+            d.cur = 1;
+        }
+        self.dirty = true;
     }
 
     fn game_menu(&mut self) {
@@ -961,14 +1032,18 @@ impl App {
         // No key of the app's brought it, and the statistics may be on the screen already.
         self.dirty = true;
         let stats = if self.saved_play.settings.stats { "Hide the statistics" } else { "Show the statistics" };
-        self.menu("Remote Play", vec![
+        let mut v = vec![
             choice("Back to the game", Then::Nothing),
             choice("PS button", Then::PressFor(button::PS, 120)),
             choice("Hold the PS button", Then::PressFor(button::PS, 1500)),
             choice("Create button", Then::PressFor(button::SHARE, 120)),
             choice(stats, Then::Stats),
             danger("Stop Remote Play", Then::StopPlay),
-        ]);
+        ];
+        if self.other_video() {
+            v.insert(5, choice(if self.docked { "Reconnect with the docked settings" } else { "Reconnect with the handheld settings" }, Then::Reconnect));
+        }
+        self.menu("Remote Play", v);
     }
 
     fn played(&mut self, e: PlayEvent) {
@@ -992,9 +1067,15 @@ impl App {
     }
 
     fn over(&mut self, why: Option<String>) {
-        self.playing = None;
+        let was = self.playing.take();
         self.dialog = None;
         self.dirty = true;
+        if let (Some(p), None) = (was.filter(|p| p.again), &why) {
+            let host = p.host.clone();
+            // Ends its threads: the decoder is free for the next one.
+            drop(p);
+            return self.run(Then::Play(host));
+        }
         if let Some(t) = why {
             self.tell("Remote Play ended", t);
         }
@@ -1368,8 +1449,10 @@ impl App {
                 let name = self.home.iter().find(|c| c.host == host).map_or("", |c| &c.name);
                 let name = named(name).to_string();
                 let tx = self.client.inner.tx.clone();
-                match Play::start(&k, self.saved_play.settings.clone(), self.machine.clone(), move |e| drop(tx.send(Event::Play(e)))) {
-                    Ok(play) => self.playing = Some(Playing { play, picture: false, stats: String::new(), name, open: 0.0, came: 0, pictures: 0, shut: None, ended: None }),
+                let set = self.saved_play.now(self.docked);
+                let video = set.video.clone();
+                match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(e)))) {
+                    Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, pictures: 0, shut: None, ended: None }),
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
             }
@@ -1391,9 +1474,17 @@ impl App {
                 self.saved_play.settings.stats ^= true;
                 self.save_play();
             }
+            Then::Reconnect => {
+                if let Some(p) = &mut self.playing {
+                    p.play.stop();
+                    p.again = true;
+                    self.busy("Reconnecting", "", Then::StopPlay);
+                }
+            }
             Then::StopPlay => {
                 if let Some(p) = &mut self.playing {
                     p.play.stop();
+                    p.again = false;
                     p.shut = p.picture.then_some(0.0);
                     self.busy("Stopping Remote Play", "", Then::Nothing);
                 }

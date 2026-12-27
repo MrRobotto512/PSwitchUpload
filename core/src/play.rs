@@ -20,13 +20,35 @@ use crate::rp_stream::{self, button, guard, AudioHeader, Codec, ControllerState,
 
 // ---- what is kept on the SD card
 
+/// What the PS5 is asked to send. In the dock the Switch has settings of its own for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings {
+pub struct Video {
     pub p1080: bool,
     pub fps30: bool,
     pub mbps: u32,
     pub hevc: bool,
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Video { p1080: false, fps30: false, mbps: 10, hevc: false }
+    }
+}
+
+impl Video {
+    /// For a TV, until the person changes it.
+    pub fn docked() -> Self {
+        Video { p1080: true, fps30: false, mbps: 20, hevc: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// In the hands, as `Saved` keeps it; beside the others in the file, where version 0.2.0 had it.
+    #[serde(flatten)]
+    pub video: Video,
     /// A is Cross and B is Circle, instead of each button by its place.
     pub by_label: bool,
     pub rumble: bool,
@@ -40,19 +62,19 @@ pub const RATES: [u32; 6] = [5, 8, 10, 15, 20, 30];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { p1080: false, fps30: false, mbps: 10, hevc: false, by_label: false, rumble: true, motion: true, stats: false, compatible: false }
+        Settings { video: Video::default(), by_label: false, rumble: true, motion: true, stats: false, compatible: false }
     }
 }
 
 impl Settings {
     fn stream(&self) -> StreamConfig {
-        let (width, height) = if self.p1080 { (1920, 1080) } else { (1280, 720) };
+        let (width, height) = if self.video.p1080 { (1920, 1080) } else { (1280, 720) };
         StreamConfig {
             width,
             height,
-            fps: if self.fps30 { 30 } else { 60 },
-            bitrate_kbps: self.mbps.clamp(2, 50) * 1000,
-            codec: if self.hevc { Codec::H265 } else { Codec::H264 },
+            fps: if self.video.fps30 { 30 } else { 60 },
+            bitrate_kbps: self.video.mbps.clamp(2, 50) * 1000,
+            codec: if self.video.hevc { Codec::H265 } else { Codec::H264 },
             wake: true,
             mic: false,
             dualsense: false,
@@ -84,14 +106,31 @@ impl Keys {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub settings: Settings,
+    pub docked: Video,
     pub consoles: Vec<Keys>,
 }
 
+impl Default for Saved {
+    fn default() -> Self {
+        Saved { settings: Settings::default(), docked: Video::docked(), consoles: Vec::new() }
+    }
+}
+
 impl Saved {
+    pub fn video(&self, docked: bool) -> &Video {
+        if docked { &self.docked } else { &self.settings.video }
+    }
+    pub fn video_mut(&mut self, docked: bool) -> &mut Video {
+        if docked { &mut self.docked } else { &mut self.settings.video }
+    }
+    /// The settings for a session that starts now.
+    pub fn now(&self, docked: bool) -> Settings {
+        Settings { video: self.video(docked).clone(), ..self.settings.clone() }
+    }
     fn file(dir: &Path) -> PathBuf {
         dir.join("remoteplay.json")
     }
@@ -631,7 +670,7 @@ impl StreamSink for Sink<'_> {
             self.s.want_key.store(true, Relaxed);
         }
         if self.s.want_key.load(Relaxed) {
-            if !is_key(au, self.s.set.hevc) {
+            if !is_key(au, self.s.set.video.hevc) {
                 self.s.skipped.fetch_add(1, Relaxed);
                 return true;
             }
@@ -753,7 +792,7 @@ fn decode(s: &Shared) {
             if opened {
                 s.machine.video_close();
             }
-            opened = s.machine.video_open(s.set.hevc, w, hh, s.set.compatible);
+            opened = s.machine.video_open(s.set.video.hevc, w, hh, s.set.compatible);
             if !opened {
                 *lock(&s.failed) = Some("The Switch could not start its video decoder. Close other programs, or open PS5Upload in title mode (hold R while opening a game), then try again.".into());
             }
@@ -833,6 +872,25 @@ fn listen(s: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dock_has_its_own_video_settings() {
+        // As version 0.2.0 wrote it: that becomes the handheld set.
+        let old = r#"{"settings":{"p1080":true,"fps30":true,"mbps":15,"hevc":false,"by_label":true,"rumble":false,"motion":true,"stats":true,"compatible":false},"consoles":[{"host":"10.0.0.2"}]}"#;
+        let mut s: Saved = serde_json::from_str(old).unwrap();
+        assert_eq!(*s.video(false), Video { p1080: true, fps30: true, mbps: 15, hevc: false });
+        assert_eq!(*s.video(true), Video::docked());
+        assert!(s.settings.by_label && !s.settings.rumble && s.settings.stats && s.keys("10.0.0.2").is_some());
+        s.video_mut(true).mbps = 30;
+        // And 0.2.0 still finds its own in the new file.
+        let t = serde_json::to_value(&s).unwrap();
+        assert_eq!((&t["settings"]["mbps"], &t["settings"]["p1080"], &t["docked"]["mbps"]), (&15.into(), &true.into(), &30.into()));
+        let s: Saved = serde_json::from_value(t).unwrap();
+        let (dock, hand) = (s.now(true), s.now(false));
+        assert_eq!((dock.stream().width, dock.stream().bitrate_kbps, dock.stream().codec), (1920, 30_000, Codec::H265));
+        assert_eq!((hand.stream().bitrate_kbps, hand.stream().fps, hand.by_label, dock.by_label), (15_000, 30, true, true));
+        assert_eq!(serde_json::from_str::<Saved>("{}").unwrap().settings, Settings::default());
+    }
 
     fn feed(m: &mut Mapper, buttons: u32, ms: u64) -> (Vec<u32>, bool) {
         let (v, ask) = m.feed(&Pad { buttons, ..Default::default() }, ms, 0, false, || None);

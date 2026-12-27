@@ -22,7 +22,7 @@ pad PLUS MINUS
 wait 150
 pad
 press DOWN 4
-press A
+press B
 wait 1300
 pad PLUS MINUS
 wait 150
@@ -30,7 +30,7 @@ pad
 wait 1500
 shot menu
 press DOWN 5
-press A
+press B
 game off
 settle
 ps5 off

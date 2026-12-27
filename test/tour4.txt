@@ -32,7 +32,7 @@ pad PLUS MINUS
 wait 150
 pad
 press UP
-press A
+press B
 portal closing 0.3
 shot 67-closing
 portal closing 0.75

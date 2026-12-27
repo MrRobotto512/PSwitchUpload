@@ -142,7 +142,8 @@ int main(int argc, char **argv) {
             x = (int)touch.touches[0].x;
             y = (int)touch.touches[0].y;
         }
-        u32 flags = ps5nx_update(ps5nx_buttons(padGetButtonsDown(&pad) | padRepeaterGetButtons(&rep), true), x, y, now_ms());
+        bool docked = appletGetOperationMode() == AppletOperationMode_Console;
+        u32 flags = ps5nx_update(ps5nx_buttons(padGetButtonsDown(&pad) | padRepeaterGetButtons(&rep), true), x, y, docked, now_ms());
         if (flags & PS5NX_QUIT) break;
         bool is_busy = flags & PS5NX_BUSY, is_game = flags & PS5NX_PLAY;
         if (is_busy != was_busy || is_game != was_game) power(was_busy = is_busy, was_game = is_game);
@@ -167,7 +168,7 @@ int main(int argc, char **argv) {
         if (game) {
             bool over = flags & PS5NX_OVERLAY, changed = redraw || (flags & PS5NX_DRAW);
             if (over && changed) ps5nx_draw(overlay, PS5NX_W * 4);
-            ps5nx_screen(over ? overlay : NULL, changed, appletGetOperationMode() == AppletOperationMode_Console);
+            ps5nx_screen(over ? overlay : NULL, changed, docked);
             redraw = false;
             continue;
         }

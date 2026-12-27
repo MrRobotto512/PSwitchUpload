@@ -285,6 +285,14 @@ fn over_game(app: &mut App, c: &mut Canvas, t: &Theme) {
     }
     if app.dialog.is_some() {
         dialog(app, c, t, &mut hits);
+        // Not the same buttons as in the rest of the app.
+        let (yes, no) = app.yes_no();
+        let (mid, y) = (W as f32 / 2.0, H as f32 - 34.0);
+        c.round(rect(mid - 136.0, y - 21.0, 272.0, 42.0), 21.0, t.surface);
+        for (x, k, name) in [(mid - 118.0, yes, "Choose"), (mid + 30.0, no, "Back")] {
+            button(c, t, x, y, k);
+            c.label(x + 38.0, y, 19.0, t.text, name);
+        }
     }
     app.hits = hits;
 }
@@ -303,7 +311,7 @@ fn play(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     c.label(r.x + 82.0, r.mid_y() + 18.0, 18.0, 0xffffff, sub);
     hits.push((r, Hit::Item(0)));
     let rows = app.play_rows();
-    let h = 45.0;
+    let h = 41.0;
     let card = rect(r.x, r.bottom() + 12.0, r.w, h * rows.len() as f32 + 8.0);
     c.round(card, 14.0, t.surface);
     for (i, (name, about, value)) in rows.iter().enumerate() {
