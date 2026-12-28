@@ -8,7 +8,7 @@ use crate::client::{join, Client, Console, Entry, Event, Hardware, Switch, Volum
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
-use crate::portal::{Scene, CLOSE, OPEN};
+use crate::portal::{Scene, CLOSE, OPEN, SWIRL};
 use crate::rp_stream::button;
 use crate::update::{newer, Release, VERSION};
 use crate::sys::size_text;
@@ -230,6 +230,8 @@ struct Playing {
     /// How long the portal has been opening, and closing, in ms.
     open: f32,
     came: u64,
+    /// When it was started.
+    began: u64,
     pictures: u32,
     shut: Option<f32>,
     /// It ended while the portal was still closing.
@@ -369,8 +371,9 @@ impl App {
 
     /// One frame's worth of thinking; the answer says what the C side must do.
     pub fn update(&mut self, i: Input) -> u32 {
-        // Opening a screen takes a moment the portal is not to skip.
-        let step = i.ms.saturating_sub(self.ms).min(34) as f32;
+        // Opening a screen takes a moment the portal is not to skip. Otherwise it keeps the
+        // clock's time, whatever the pictures per second: its length is not left to chance.
+        let step = i.ms.saturating_sub(self.ms).min(50) as f32;
         self.ms = i.ms;
         if i.docked != self.docked {
             (self.docked, self.docked_at, self.play_docked) = (i.docked, i.ms, i.docked);
@@ -407,10 +410,12 @@ impl App {
         if let Some(p) = self.playing.as_mut().filter(|p| p.picture) {
             match &mut p.shut {
                 Some(s) => *s += step,
+                // Still turning: see SWIRL.
+                None if p.open < OPEN && self.ms.saturating_sub(p.began) < SWIRL => {}
                 None => {
                     // How smooth it was, for the log.
                     if p.open < OPEN && p.open + step >= OPEN {
-                        crate::sys::log(&format!("the portal opened in {} ms, {} pictures", self.ms - p.came, p.pictures));
+                        crate::sys::log(&format!("the portal: the PS5's picture came {} ms after the start, opening took {} ms and {} pictures", p.came.saturating_sub(p.began), self.ms.saturating_sub(p.came.max(p.began + SWIRL)), p.pictures));
                     }
                     p.pictures += 1;
                     p.open += step;
@@ -481,7 +486,11 @@ impl App {
         }
         match p.shut {
             Some(s) => Some(Scene::Closing((s / CLOSE).min(1.0))),
-            None => (p.open < OPEN && self.dialog.is_none()).then(|| Scene::Opening(p.open / OPEN)),
+            None if p.open < OPEN && self.dialog.is_none() => {
+                let turning = p.open == 0.0 && self.ms.saturating_sub(p.began) < SWIRL;
+                Some(if turning { Scene::Connecting } else { Scene::Opening(p.open / OPEN) })
+            }
+            None => None,
         }
     }
 
@@ -1571,7 +1580,7 @@ impl App {
                 self.play_no += 1;
                 let no = self.play_no;
                 match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(no, e)))) {
-                    Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, pictures: 0, shut: None, ended: None }),
+                    Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None }),
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
             }

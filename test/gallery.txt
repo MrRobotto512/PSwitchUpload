@@ -23,7 +23,7 @@ wait 150
 pad
 press DOWN 4
 press B
-wait 1300
+wait 5000
 pad PLUS MINUS
 wait 150
 pad

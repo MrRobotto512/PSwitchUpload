@@ -38,7 +38,7 @@ row Remote Play On
 press DOWN 2
 press A
 game on
-wait 1300
+wait 5000
 pad PLUS MINUS
 wait 150
 pad
@@ -54,7 +54,7 @@ until Turn on Remote Play
 shot 95-at-start
 press A
 game on
-wait 1300
+wait 5000
 row Remote Play On
 pad PLUS MINUS
 wait 150

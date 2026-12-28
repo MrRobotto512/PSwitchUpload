@@ -26,7 +26,7 @@ portal opening 0.85
 shot 65-wide
 time
 game on
-wait 1300
+wait 5000
 shot 66-game
 pad PLUS MINUS
 wait 150

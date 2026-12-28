@@ -23,7 +23,7 @@ until Turn on Remote Play
 shot 43-turn-on
 press A
 game on
-wait 1300
+wait 5000
 pad B
 wait 100
 pad

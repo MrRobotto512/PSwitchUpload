@@ -24,7 +24,7 @@ press A
 until Turn on Remote Play
 press A
 game on
-wait 1600
+wait 5000
 asked 1920 hevc 20000 1
 dock off
 wait 1800
@@ -41,7 +41,7 @@ press B
 shot 85-reconnecting
 game off
 game on
-wait 1600
+wait 5000
 asked 1280 avc 15000 2
 dock on
 wait 1800
@@ -56,7 +56,7 @@ press UP
 press B
 game off
 game on
-wait 1600
+wait 5000
 asked 1920 hevc 20000 3
 pad PLUS MINUS
 wait 150
@@ -71,7 +71,7 @@ press A
 press UP 6
 press A
 game on
-wait 1600
+wait 5000
 pad PLUS MINUS
 wait 150
 pad

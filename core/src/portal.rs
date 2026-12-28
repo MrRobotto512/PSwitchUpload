@@ -3,9 +3,13 @@
 //! handheld; the drawing is our own.
 use crate::gfx::{H, W};
 
-/// How long opening and closing take, in ms.
-pub const OPEN: f32 = 1100.0;
-pub const CLOSE: f32 = 700.0;
+/// How long opening and closing take, in ms. Unhurried: the game clears in the ring for most of
+/// a second before the ring starts to grow.
+pub const OPEN: f32 = 2200.0;
+pub const CLOSE: f32 = 1300.0;
+/// How long the portal turns at least before it opens, in ms: a PS5 that answers at once does
+/// not make it flash by.
+pub const SWIRL: u64 = 2500;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Scene {
@@ -36,6 +40,11 @@ pub struct Portal {
     ramp: Vec<[f32; 3]>,
 }
 
+/// Starts gently and arrives gently: the ring neither jumps off nor rushes out of the screen.
+fn ease(q: f32) -> f32 {
+    q * q * (3.0 - 2.0 * q)
+}
+
 /// Where the ring is, how clear the inside is, and how strongly it shines.
 fn shape(s: Scene) -> (f32, f32, f32, f32) {
     let to = |q: f32| (REST + (FULL - REST) * q, CY + (H as f32 / 2.0 - CY) * q.min(1.0));
@@ -44,12 +53,12 @@ fn shape(s: Scene) -> (f32, f32, f32, f32) {
         Scene::Opening(p) if p < 0.4 => (REST, CY, p / 0.4, 1.0),
         Scene::Opening(p) => {
             let q = (p.min(1.0) - 0.4) / 0.6;
-            let (r, y) = to(q * q * q);
+            let (r, y) = to(ease(q));
             (r, y, 1.0, 1.0 - q * 0.5)
         }
         Scene::Closing(p) if p < 0.6 => {
             let q = 1.0 - p / 0.6;
-            let (r, y) = to(q * q * q);
+            let (r, y) = to(ease(q));
             (r, y, 1.0, 1.0 - q * 0.5)
         }
         Scene::Closing(p) => (REST, CY, (1.0 - p.min(1.0)) / 0.4, 1.0),
