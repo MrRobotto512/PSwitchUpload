@@ -20,6 +20,8 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 - **Docked and handheld settings**: 1080p for the TV, 720p in your hands, or whatever you set
   for each. The app changes over by itself, and offers a quick reconnect when you dock during a game
 - **Wakes the PS5** from rest mode, when its power settings allow it
+- **Away from home**: Tailscale is built in, so the Switch reaches your PS5 from anywhere through your
+  own Tailscale network, with no ports opened on your router and no PSN
 - **A portal** that swirls while the PS5 connects, then opens onto the game
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
 - **Transfers**: copy whole folders, with pause and cancel
@@ -106,6 +108,37 @@ With more than one PS5, give each a name of your own: **X** on a saved PS5, then
 | Touchscreen | Touchpad; a short tap clicks it there |
 | − and + together | Menu: PS button, Create button, statistics, stop. There, too, B is Cross: B chooses, A goes back |
 
+## Away from home
+
+Sony's own way to play from anywhere goes through PSN. This one goes through
+[Tailscale](https://tailscale.com), a private network between your own devices; a free account is
+enough. The Switch and the PS5 each join it as a device of their own. Set both up at home:
+
+1. On the first screen choose **Tailscale: play away from home**, then **Sign in to Tailscale**. The
+   Switch shows a link as a picture: scan it with your phone and sign in to your Tailscale account
+   there. Nothing is typed on the Switch.
+2. Connect to the PS5, open the **Console** tab and choose **Tailscale**, then **Put this PS5 on
+   Tailscale**, and sign in the same way. The helper on the PS5 must be 12.0.0 or newer.
+3. Choose **Try it now, from home** in the same place to see it work before you leave: the app then
+   reaches the PS5 through Tailscale although it is next to you. **Back to the home network** ends it.
+
+Away from home nothing changes in how you use the app: choose the PS5, then **Remote Play**. The home
+address is always tried first; when it is silent, the app goes through Tailscale by itself and the
+log says so.
+
+- **Keep the PS5 switched on.** In rest mode it leaves Tailscale, and it can only be woken at home.
+- A Switch that was away when the PS5 joined finds it by itself: it asks the devices of your network
+  that may be a PS5, and takes one only when it answers with the key it was paired with. **Look for
+  my PS5s** under Tailscale does it again; **X** on a saved PS5, then **Tailscale address**, takes a
+  typed one. The PS5 must have this Switch on its list: PS5Upload on a computer at home can add it.
+- The PS5 serves only Remote Play and PS5Upload through Tailscale, and only to the devices on its
+  own list; the Switch puts itself on that list while it is at home.
+- "Direct" is as fast as your home connection's upload allows. "Relayed" goes through Tailscale's
+  servers and is slower: lower the picture and the quality on the Play tab.
+- Sending the helper works only at home.
+- A sign-in runs out after some months unless you turn off key expiry for the device on Tailscale's
+  admin page (Machines).
+
 ## If something is wrong
 
 | Problem | Try |
@@ -117,6 +150,11 @@ With more than one PS5, give each a name of your own: **X** on a saved PS5, then
 | The PS5 refuses the Switch | **Pair again** on the Play tab |
 | A search takes too long | **B** stops it |
 | The app stopped answering | Lines that begin with `stall:` in the log say what it was waiting for |
+| Remote Play ended after the Switch slept | Sleep ends every connection: start Remote Play again |
+| Away from home the PS5 is not found | It must be switched on, not in rest mode, with its helper running. At home, look at **Console**, **Tailscale**: both devices must say they are on your network |
+| Tailscale connects, but the PS5 is only reached "relayed" or not at all | The date and time of the Switch must be right: Tailscale's relay servers are checked against them |
+| Tailscale stays on "Connecting" | The network the Switch is on must let it reach the internet; some guest networks need a sign-in page first, which the Switch cannot show |
+| Remote Play drops now and then | The log says what both ends looked like: lines with `nothing from the console`, and the Wi-Fi signal of the Switch and of the PS5 |
 
 The log is `/switch/ps5upload/log.txt` on the SD card (`log-previous.txt` is the run before). It
 holds addresses and file names, but no keys, PINs or passcodes. The Remote Play keys are in
@@ -157,11 +195,13 @@ picture's colours, `test/nsp.sh` the NSP packer. `test/gallery.sh` takes the scr
 AGPL-3.0-only as a whole ([LICENSE](LICENSE)), because Remote Play comes from chiaki-ng by way of ps5upload. Whoever
 passes the app on must also offer this source. From ps5upload,
 some with small changes noted at the top: in `core/src`, `app_gen.rs`, `ddp.rs`, `remoteplay.rs`,
-`rp_*.rs` and `rp_stream/`.
+`rp_*.rs`, `rp_stream/` and `tailnet.rs`.
 
 - [ps5upload](https://github.com/phantomptr/ps5upload), GPL-3.0: the protocol, the helper, the Remote Play code
 - [chiaki-ng](https://github.com/streetpea/chiaki-ng), AGPL-3.0: Remote Play
 - [playactor](https://github.com/dhleong/playactor), ISC: Remote Play registration
+- ps5upload's tailnet core in `tailnet/` (GPL-3.0-or-later), which ports protocol code of [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause) and wireguard-go (MIT) to C: see [tailnet/NOTICE](tailnet/NOTICE). With it, in `third_party/`: [lwIP](https://savannah.nongnu.org/projects/lwip/) (BSD-3-Clause), [BearSSL](https://www.bearssl.org/) (MIT), [Monocypher](https://monocypher.org) (CC0-1.0 or BSD-2-Clause)
+- [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library) (MIT): the sign-in link as a picture
 - FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC), rustls (Apache-2.0, ISC or MIT), Mozilla's root certificates by way of webpki-roots (CDLA-Permissive-2.0)
 
 Not made or approved by Sony, Nintendo or the ps5upload project.

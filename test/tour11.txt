@@ -9,7 +9,7 @@ code /.x/state/code
 settle
 wait 200
 press R 3
-press DOWN
+press DOWN 2
 press A
 wait 300
 saved !Den

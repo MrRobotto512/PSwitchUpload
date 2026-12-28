@@ -99,6 +99,16 @@ int ps5nx_space(uint64_t *free, uint64_t *total) {
     return 0;
 }
 
+// The Switch's own connection. 0: none. Else 1 | kind << 8 (1 Wi-Fi, 2 cable) | bars << 16 (0 to 3)
+// | state << 24 (4: connected). Asked from the stream's thread when the PS5 goes quiet.
+uint32_t ps5nx_link(void) {
+    NifmInternetConnectionType kind = 0;
+    NifmInternetConnectionStatus state = 0;
+    u32 bars = 0;
+    if (R_FAILED(nifmGetInternetConnectionStatus(&kind, &bars, &state))) return 0;
+    return 1 | (u32)kind << 8 | (bars & 0xff) << 16 | (u32)state << 24;
+}
+
 uint32_t ps5nx_ip(void) {
     u32 ip = 0;
     return R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) ? ip : 0;

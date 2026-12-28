@@ -1,0 +1,86 @@
+# Tailscale: the Switch and the PS5 join the person's network, and the PS5 is reached through it.
+# Needs FAKE_HELPER=1 PS5NX_AWAY_FAKE=100.64.0.5=127.0.0.1 PS5NX_TAILNET_CONTROL=http://127.0.0.1:9
+wait 100
+ps5
+# This Switch signs in with a link to scan; nothing is typed.
+press UP
+shot 70-home-tailscale
+press A
+shown Tailscale
+until Play your PS5 from anywhere
+press A
+until Scan this
+shot 71-switch-sign-in
+until is on your Tailscale network
+shot 72-switch-on
+press B
+# The PS5, at home.
+press DOWN 2
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+about !through Tailscale
+press A
+until Turn on Remote Play
+press A
+game on
+wait 3000
+pad PLUS MINUS
+wait 150
+pad
+press UP
+press B
+game off
+settle
+# Its own Tailscale, from the Console tab: off, a sign-in, on, and this Switch on its list.
+press R 3
+shot 73-console
+press A
+until is not on Tailscale
+shot 74-ps5-off
+press A
+until to add the PS5
+shot 75-ps5-sign-in
+until may reach it from anywhere
+shot 76-ps5-on
+# Try it from home: the helper and Remote Play both go through Tailscale.
+press UP 3
+press A
+wait 300
+settle
+about through Tailscale (direct
+wait 13000
+press A
+game on
+wait 4000
+pad PLUS MINUS
+wait 150
+pad
+press UP
+press B
+game off
+settle
+press R 3
+press A
+until because you are trying it
+shot 77-trying
+press UP 2
+press A
+wait 300
+settle
+about !through Tailscale
+# Away for real: the home address is silent, and the app goes through Tailscale by itself.
+press R 3
+press DOWN 2
+press A
+settle
+moved 127.0.0.1 192.0.2.1
+press A
+wait 300
+settle
+about through Tailscale (direct
+shot 78-away

@@ -55,6 +55,54 @@ pub struct Console {
     /// The person's own name for it; empty: the PS5's.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Its address on the person's Tailscale network, as its helper told at home; empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tail: String,
+}
+
+/// What the PS5's own Tailscale device says about itself (the helper's method 198).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ps5Tail {
+    pub enabled: bool,
+    /// "running", "needs-login", "connecting", ...
+    pub state: String,
+    pub ip: Option<std::net::Ipv4Addr>,
+    pub name: String,
+    /// While it waits for the person to sign it in.
+    pub login_url: String,
+    pub error: String,
+    pub warning: String,
+    /// Whether every device on the network may reach it, or only the listed ones.
+    pub allow_all: bool,
+    pub allowed: Vec<std::net::Ipv4Addr>,
+}
+
+impl Ps5Tail {
+    fn parse(text: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Some(Ps5Tail {
+            enabled: v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false),
+            state: s("state"),
+            ip: s("ip").parse().ok(),
+            name: s("name"),
+            login_url: s("login_url"),
+            error: s("error"),
+            warning: s("warning"),
+            allow_all: s("allow_mode") == "all",
+            allowed: s("allow").split(',').filter_map(|i| i.trim().parse().ok()).collect(),
+        })
+    }
+}
+
+/// What the app asks of the PS5's Tailscale device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TailOp {
+    Status,
+    /// Join the person's network: a link to sign it in follows, unless it is signed in already.
+    Enable,
+    /// Leave it; its sign-in is kept.
+    Disable,
 }
 
 impl Console {
@@ -163,6 +211,15 @@ pub enum Event {
     /// Which start it belongs to, and what happened.
     Play(u64, crate::play::PlayEvent),
     Release(Result<crate::update::Release, String>),
+    /// What the PS5's own Tailscale device says. `asked`: the person is looking at it.
+    Tail { host: String, asked: bool, state: Result<Ps5Tail, String> },
+    /// This Switch's own Tailscale was turned on or off.
+    TailSet(Result<(), String>),
+    /// Saved PS5s whose Tailscale address is known from now, with it. `asked`: the person asked
+    /// to look for them.
+    TailFound { asked: bool, found: Vec<(String, std::net::Ipv4Addr)> },
+    /// "Try it now" was set (`on`) or undone for the PS5 at `host`.
+    TailTried { host: String, on: bool, done: Result<(), String> },
     /// Bytes of the new version downloaded, and `None` once it is being installed.
     UpdateProgress(Option<u64>),
     /// `false`: stopped.
@@ -243,6 +300,29 @@ pub struct Alive {
     over: AtomicBool,
 }
 
+#[cfg(any(ps5nx_loop, target_os = "horizon"))]
+extern "C" {
+    fn ps5nx_wakers_mended() -> u64;
+    fn ps5nx_polls_refused() -> u64;
+}
+
+/// How often the network side's wake-up socket was replaced (tools/mio_waker.rs): the Switch's
+/// sleep ends every socket, and that one with them.
+pub fn mended() -> u64 {
+    #[cfg(any(ps5nx_loop, target_os = "horizon"))]
+    return unsafe { ps5nx_wakers_mended() };
+    #[cfg(not(any(ps5nx_loop, target_os = "horizon")))]
+    0
+}
+
+/// How many of the network side's polls the system refused (it may, just after a sleep).
+pub fn refused() -> u64 {
+    #[cfg(any(ps5nx_loop, target_os = "horizon"))]
+    return unsafe { ps5nx_polls_refused() };
+    #[cfg(not(any(ps5nx_loop, target_os = "horizon")))]
+    0
+}
+
 impl Alive {
     pub fn now(&self) -> u64 {
         self.began.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
@@ -253,9 +333,33 @@ impl Alive {
     fn watch(i: Arc<Inner>) {
         const SILENT: u64 = 1500;
         let mut told = [false; 2];
+        let mut last = i.alive.now();
+        let (mut new_wakers, mut polls) = (0, 0);
         while !i.alive.over.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(250));
             let now = i.alive.now();
+            let n = refused();
+            if n != polls {
+                polls = n;
+                crate::sys::log(&format!("the system refused the network side's polls ({n} so far)"));
+            }
+            let n = mended();
+            if n != new_wakers {
+                new_wakers = n;
+                crate::sys::log(&format!("the network side's wake-up socket was dead and is replaced ({n} so far)"));
+            }
+            // This thread too stood still: the Switch slept, or the HOME Menu held the app. Nobody
+            // failed to answer, and the connections from before a sleep are gone.
+            let held = now.saturating_sub(std::mem::replace(&mut last, now));
+            if held > 3000 {
+                crate::sys::log(&format!("the app stood still for {held} ms (the Switch slept, or the HOME Menu held it); {}", crate::sys::link()));
+                for at in [&i.alive.screen, &i.alive.network] {
+                    if at.load(Ordering::Relaxed) != 0 {
+                        at.store(now, Ordering::Relaxed);
+                    }
+                }
+                continue;
+            }
             for (n, (at, worst, who)) in [(&i.alive.screen, &i.alive.worst_screen, "screen"), (&i.alive.network, &i.alive.worst_network, "network side")].into_iter().enumerate() {
                 let at = at.load(Ordering::Relaxed);
                 let gap = if at == 0 { 0 } else { now.saturating_sub(at) };
@@ -314,8 +418,13 @@ impl Inner {
         }
     }
 
+    /// Where the helper of the PS5 at `host` is dialled: its own address, or away from home a
+    /// port on this Switch that Tailscale carries there (`away`).
     pub fn addr(&self, host: &str) -> String {
-        format!("{host}:{}", self.cfg.helper_port)
+        match crate::route::dial(host, self.cfg.helper_port, false) {
+            Some(a) => a.to_string(),
+            None => format!("{host}:{}", self.cfg.helper_port),
+        }
     }
 
     pub fn target(&self) -> Option<Console> {
@@ -324,6 +433,22 @@ impl Inner {
 
     async fn dial(&self, c: &Console) -> Result<Session, Ava1Error> {
         let key = ava1::hex::decode(&c.key).and_then(|k| k.try_into().ok());
+        // Home first. Away from home nothing answers there, and waiting out a whole connection
+        // attempt for that would take long: a short knock tells. A refusal is an answer (the PS5
+        // is there, its helper is not running), so only silence sends it through Tailscale.
+        if crate::away::has_way(&c.host) && !crate::away::is_away(&c.host) {
+            let home = format!("{}:{}", c.host, self.cfg.helper_port);
+            let knock = tokio::time::timeout(Duration::from_millis(1500), tokio::net::TcpStream::connect(&home)).await;
+            let silent = match knock {
+                Ok(Ok(_)) => false,
+                Ok(Err(e)) => e.kind() != std::io::ErrorKind::ConnectionRefused,
+                Err(_) => true,
+            };
+            if silent {
+                let host = c.host.clone();
+                let _ = tokio::task::spawn_blocking(move || crate::route::home_failed(&host, "helper")).await;
+            }
+        }
         connect_expecting(&self.addr(&c.host), key, self.me.clone(), self.peers.clone(), &self.cfg.name, Timing::default()).await
     }
 
@@ -353,16 +478,122 @@ impl Inner {
 
     async fn adopt(&self, host: &str, s: Session) {
         let info = tokio::time::timeout(Duration::from_secs(5), s.node_info()).await.ok().and_then(Result::ok);
-        let c = Console { host: host.into(), name: s.peer_name().into(), key: ava1::hex::encode(&s.peer_key()), label: String::new() };
-        let about = info.map_or(String::new(), |i| match i.firmware {
+        let c = Console { host: host.into(), name: s.peer_name().into(), key: ava1::hex::encode(&s.peer_key()), ..Default::default() };
+        let mut about = info.map_or(String::new(), |i| match i.firmware {
             Some(f) if !f.is_empty() => format!("Helper {}, firmware {f}", i.version),
             _ => format!("Helper {}", i.version),
         });
+        if let Some(way) = crate::away::words(host) {
+            crate::sys::log(&format!("connected to {host} {way}"));
+            about = if about.is_empty() { format!("Reached {way}") } else { format!("{about}, reached {way}") };
+        }
         *self.target.lock().unwrap() = Some(c.clone());
         *self.session.lock().await = Some(Arc::new(s));
         self.save_console(c.clone());
-        self.send(Event::Linked { host: c.host, name: c.name, about });
+        self.send(Event::Linked { host: c.host.clone(), name: c.name, about });
         self.queue.ring();
+        // At home, what the PS5 says about its own Tailscale is kept for when the Switch is away.
+        if !crate::away::is_away(&c.host) && crate::away::summary().phase != crate::away::Phase::Off {
+            let state = self.tail(&c.host, TailOp::Status).await.map_err(|f| f.text());
+            self.send(Event::Tail { host: c.host, asked: false, state });
+        }
+    }
+
+    /// Keeps the Tailscale address of the saved PS5 at `host`, or forgets it.
+    fn tail_keep(&self, host: &str, ip: Option<std::net::Ipv4Addr>) {
+        crate::away::learn(host, ip);
+        let text = ip.map_or(String::new(), |i| i.to_string());
+        let mut v = self.consoles();
+        if v.iter().any(|c| c.host == host && c.tail != text) {
+            v.iter_mut().filter(|c| c.host == host).for_each(|c| c.tail = text.clone());
+            self.write_consoles(&v);
+            crate::sys::log(&if text.is_empty() { format!("{host} is not on Tailscale any more") } else { format!("{host} is on Tailscale at {text}: kept for when this Switch is away") });
+        }
+    }
+
+    /// Away from home the Switch cannot ask a PS5 for its Tailscale address. It looks for its
+    /// saved PS5s among the devices of the network instead: a device is one of them when its
+    /// helper answers with the key that PS5 was paired with. Nothing else can pass for it.
+    async fn tail_search(&self) -> Vec<(String, std::net::Ipv4Addr)> {
+        let maybe = crate::away::summary().maybe;
+        let saved = self.consoles();
+        let mut found: Vec<(String, std::net::Ipv4Addr)> = Vec::new();
+        for c in saved.iter().filter(|c| c.tail.is_empty()) {
+            let Some(key) = ava1::hex::decode(&c.key).and_then(|k| k.try_into().ok()) else { continue };
+            for (name, ip) in &maybe {
+                if found.iter().any(|f| f.1 == *ip) || saved.iter().any(|x| x.tail == ip.to_string()) {
+                    continue;
+                }
+                let Some(at) = crate::away::through(*ip, self.cfg.helper_port, false) else { continue };
+                let t = Timing { handshake: Duration::from_secs(8), ..Default::default() };
+                let asked = tokio::time::timeout(Duration::from_secs(12), connect_expecting(&at.to_string(), Some(key), self.me.clone(), self.peers.clone(), &self.cfg.name, t)).await;
+                match asked {
+                    Ok(Ok(s)) if !s.pairing_pending() => {
+                        crate::sys::log(&format!("tailscale: {name} at {ip} is the saved PS5 {}", c.host));
+                        found.push((c.host.clone(), *ip));
+                        break;
+                    }
+                    Ok(Ok(_)) => crate::sys::log(&format!("tailscale: {name} at {ip} does not know this Switch: not taken for {}", c.host)),
+                    Ok(Err(e)) => crate::sys::log(&format!("tailscale: {name} at {ip} is not {}: {e}", c.host)),
+                    Err(_) => crate::sys::log(&format!("tailscale: {name} at {ip} did not answer when asked whether it is {}", c.host)),
+                }
+            }
+        }
+        for (host, ip) in &found {
+            self.tail_keep(host, Some(*ip));
+        }
+        found
+    }
+
+    async fn tail_call(&self, body: serde_json::Value) -> Result<Ps5Tail, Fail> {
+        let t = self.text(gen::METHOD_TAILNET, &mgmt(body.to_string().as_bytes())).await?;
+        Ps5Tail::parse(&t).ok_or_else(|| Fail::link("the PS5's answer about Tailscale could not be read"))
+    }
+
+    /// Asks the PS5's Tailscale device, keeps its address for when the Switch is away, and puts
+    /// this Switch on its list of devices that may reach it. Only at home: through Tailscale the
+    /// app changes nothing about the way it came.
+    pub async fn tail(&self, host: &str, op: TailOp) -> Result<Ps5Tail, Fail> {
+        use serde_json::json;
+        let away = crate::away::is_away(host);
+        let mut t = match op {
+            TailOp::Status => self.tail_call(json!({"op": "status"})).await?,
+            _ if away => return Err(Fail::link("that needs your home network: this PS5 is reached through Tailscale right now")),
+            TailOp::Disable => self.tail_call(json!({"op": "disable"})).await?,
+            TailOp::Enable => {
+                // The PS5 has nothing to look names up with: it is told where the server is.
+                let control = std::env::var("PS5NX_TAILNET_CONTROL").ok();
+                let url = control.as_deref().unwrap_or(crate::away::CONTROL);
+                let name = url.split("://").last().unwrap_or(url).split('/').next().unwrap_or("").to_string();
+                let name = if name.contains(':') { name } else { format!("{name}:443") };
+                let found = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host(name.clone())).await;
+                let at = found.ok().and_then(Result::ok).and_then(|mut a| a.find(|a| a.is_ipv4())).map(|a| a.ip().to_string());
+                let Some(at) = at else { return Err(Fail::link(format!("this Switch could not look up Tailscale's server ({name}); is it on the internet?"))) };
+                let mut b = json!({"op": "enable", "control_addr": at});
+                if let Some(u) = control {
+                    b["control_url"] = json!(u);
+                }
+                self.tail_call(b).await?
+            }
+        };
+        if away {
+            return Ok(t);
+        }
+        // An address that is not there yet (it is still connecting) does not undo the one kept.
+        let ip = t.ip.filter(|_| t.enabled);
+        if ip.is_some() || !t.enabled {
+            self.tail_keep(host, ip);
+        }
+        if let Some(me) = crate::away::own_ip().filter(|me| t.enabled && !t.allow_all && !t.allowed.contains(me)) {
+            match self.tail_call(json!({"op": "allow_add", "ip": me.to_string()})).await {
+                Ok(now) => {
+                    crate::sys::log(&format!("{host}: this Switch ({me}) is now on the list of devices that may reach it through Tailscale"));
+                    t = now;
+                }
+                Err(f) => crate::sys::log(&format!("{host}: this Switch could not be put on its Tailscale list: {}", f.text())),
+            }
+        }
+        Ok(t)
     }
 
     async fn open(&self, c: &Console) -> Opened {
@@ -535,6 +766,10 @@ impl Inner {
         if let Some(old) = v.iter().find(|x| x.host == c.host && c.label.is_empty() && (x.key == c.key || x.key.is_empty() || c.key.is_empty())) {
             c.label = old.label.clone();
         }
+        // Its Tailscale address stays with the PS5 it belongs to.
+        if let Some(old) = v.iter().find(|x| x.host == c.host && c.tail.is_empty() && x.key == c.key && !c.key.is_empty()) {
+            c.tail = old.tail.clone();
+        }
         v.retain(|x| x.host != c.host);
         v.insert(0, c);
         self.write_consoles(&v);
@@ -607,6 +842,7 @@ impl Client {
             finding: Default::default(),
             threads,
         });
+        crate::away::init(&inner.cfg.dir, &inner.cfg.name, inner.consoles().into_iter().filter_map(|c| Some((c.host, c.tail.parse().ok()?))));
         let ring = inner.clone();
         inner.queue.ring_through(move || ring.later(|i, _| i.queue.ring()));
         let (related, handle) = (inner.clone(), rt.handle().clone());
@@ -630,6 +866,7 @@ impl Client {
     }
 
     pub fn connect(&self, c: Console) {
+        crate::away::home(&c.host);
         self.go(|i| async move {
             if let Some(e) = i.try_open(&c).await {
                 i.send(e);
@@ -687,6 +924,9 @@ impl Client {
 
     /// Sends the helper to the console, then connects to it.
     pub fn launch(&self, c: Console) {
+        // Only at home: Tailscale carries no payload to the PS5's loader.
+        let _ = crate::away::force(&c.host, false);
+        crate::away::home(&c.host);
         if self.inner.launching.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -758,6 +998,51 @@ impl Client {
         });
     }
 
+    /// This Switch's own Tailscale: on, off, or off with its sign-in forgotten. Not on the
+    /// screen's thread: it opens sockets and writes files.
+    pub fn tail_set(&self, on: bool, forget: bool) {
+        self.inner.later(move |i, _| {
+            let r = match (on, forget) {
+                (true, _) => crate::away::turn_on(),
+                (false, true) => Ok(crate::away::sign_out()),
+                (false, false) => Ok(crate::away::turn_off()),
+            };
+            i.send(Event::TailSet(r));
+        });
+    }
+
+    /// Looks for the saved PS5s on the Tailscale network. `asked`: the person asked for it.
+    pub fn tail_search(&self, asked: bool) {
+        self.go(move |i| async move {
+            let found = i.tail_search().await;
+            i.send(Event::TailFound { asked, found });
+        });
+    }
+
+    /// The person typed the Tailscale address of the saved PS5 at `host`; `None`: forget it.
+    pub fn tail_typed(&self, host: String, ip: Option<std::net::Ipv4Addr>) {
+        self.inner.later(move |i, _| {
+            i.tail_keep(&host, ip);
+            i.send(Event::TailFound { asked: false, found: ip.map(|ip| (host, ip)).into_iter().collect() });
+        });
+    }
+
+    /// Sends the PS5 at `host` through Tailscale although it answers at home, or stops that.
+    pub fn tail_try(&self, host: String, on: bool) {
+        self.inner.later(move |i, _| {
+            let done = crate::away::force(&host, on);
+            i.send(Event::TailTried { host, on, done });
+        });
+    }
+
+    /// Asks the connected PS5's Tailscale device, or changes it. `asked`: the person looks at it.
+    pub fn ps5_tail(&self, host: String, op: TailOp, asked: bool) {
+        self.go(move |i| async move {
+            let state = i.tail(&host, op).await.map_err(|f| f.text());
+            i.send(Event::Tail { host, asked, state });
+        });
+    }
+
     /// Gets this Switch its Remote Play keys, through the helper. `turn_on`: the person agreed to
     /// switch Remote Play on.
     pub fn pair_play(&self, host: String, turn_on: bool) {
@@ -824,6 +1109,11 @@ impl Client {
     pub fn moved(&self, from: &str, to: &str) {
         let mut v = self.inner.consoles();
         if v.iter().all(|c| c.host != to) {
+            // Its Tailscale address moves along: that one stays the same.
+            if let Some(ip) = v.iter().find(|c| c.host == from).and_then(|c| c.tail.parse().ok()) {
+                crate::away::learn(from, None);
+                crate::away::learn(to, Some(ip));
+            }
             v.iter_mut().filter(|c| c.host == from).for_each(|c| c.host = to.into());
             self.inner.write_consoles(&v);
         }

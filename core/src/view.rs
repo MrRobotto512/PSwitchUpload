@@ -185,6 +185,7 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     rows.push((icons::SEARCH, what.into(), if app.scan.busy { "B stops it".into() } else { String::new() }, false));
     rows.push((icons::PLUS, "Enter a PS5's address".into(), String::new(), false));
     rows.push((icons::DOWN, "Check for updates".into(), format!("Version {}", crate::update::VERSION), false));
+    rows.push((icons::UP, "Tailscale: play away from home".into(), app.tail_words(), false));
     let (x, w, h, gap) = (190.0, 900.0, 72.0, 10.0);
     c.label(x, HEAD + 44.0, 30.0, t.text, "Choose your PS5");
     let shown = 6;
@@ -205,9 +206,9 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         c.label(x + 74.0, r.mid_y(), 24.0, t.text, &name);
         hits.push((r, Hit::Item(n)));
     }
-    if rows.len() == 3 {
+    if rows.len() == 4 {
         for (i, l) in ["The PS5 must be jailbroken, switched on, and on the same network as this Switch.", "Finding it works best with Remote Play turned on in the PS5's settings."].iter().enumerate() {
-            c.label(x, HEAD + 366.0 + i as f32 * 30.0, 20.0, t.muted, l);
+            c.label(x, HEAD + 448.0 + i as f32 * 30.0, 20.0, t.muted, l);
         }
     }
     if app.home_cur < saved {
@@ -553,8 +554,8 @@ fn console(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hi
             y += 28.0;
         }
     }
-    for (i, name) in ["Send the helper again", "Disconnect"].iter().enumerate() {
-        let b = rect(r.x, l.bottom() - 124.0 + i as f32 * 64.0, r.w, 60.0 - 4.0 * (1 - i) as f32);
+    for (i, name) in ["Tailscale", "Send the helper again", "Disconnect"].iter().enumerate() {
+        let b = rect(r.x, l.bottom() - 172.0 + i as f32 * 58.0, r.w, 56.0 - 2.0 * (2 - i) as f32);
         c.round(b, 14.0, t.surface);
         if app.con_cur == i && app.dialog.is_none() {
             focus(c, t, b, 14.0);
@@ -597,6 +598,13 @@ fn dialog(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
     if d.spin {
         h += 50.0;
     }
+    // A link to scan: black on white whatever the theme, with the quiet edge readers need.
+    let code = if d.qr.is_empty() { None } else { qrcodegen::QrCode::encode_text(&d.qr, qrcodegen::QrCodeEcc::Medium).ok() };
+    let dot = code.as_ref().map_or(0.0, |q| (236.0 / (q.size() + 8) as f32).floor().max(2.0));
+    let side = code.as_ref().map_or(0.0, |q| dot * (q.size() + 8) as f32);
+    if code.is_some() {
+        h += side + 18.0;
+    }
     h += d.choices.len() as f32 * (bh + gap) + 16.0;
     let r = rect((W as f32 - w) / 2.0, (H as f32 - h) / 2.0, w, h);
     c.round(r, 20.0, t.surface);
@@ -610,6 +618,26 @@ fn dialog(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
     for l in &text {
         c.label(r.x + 36.0, y, 20.0, t.muted, l);
         y += 30.0;
+    }
+    if let Some(q) = &code {
+        let (qx, qy) = (r.x + (w - side) / 2.0, y - 6.0);
+        c.round(rect(qx, qy, side, side), 8.0, 0xffffff);
+        for my in 0..q.size() {
+            let mut mx = 0;
+            while mx < q.size() {
+                // One bar for each run of dark dots in a row.
+                let from = mx;
+                while mx < q.size() && q.get_module(mx, my) {
+                    mx += 1;
+                }
+                if mx > from {
+                    c.round(rect(qx + dot * (from + 4) as f32, qy + dot * (my + 4) as f32, dot * (mx - from) as f32, dot), 0.0, 0x000000);
+                } else {
+                    mx += 1;
+                }
+            }
+        }
+        y += side + 18.0;
     }
     if d.spin {
         spinner(c, r.x + w / 2.0, y + 18.0, t.accent, app.ms);

@@ -1,0 +1,47 @@
+# The Switch sleeps in the middle of Remote Play (needs FAKE_HELPER=1; the sockets only die with PS5NX_LOOP=1).
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press A
+until Turn on Remote Play
+press A
+game on
+wait 5000
+# Asleep for seven seconds: the session is over, and the app says why instead of standing still.
+sleep 7
+game off
+until asleep
+shot 99-asleep
+mended
+press A
+settle
+# The network side works as before: the same PS5 again, once it is free.
+wait 13000
+press A
+game on
+wait 5000
+pad PLUS MINUS
+wait 150
+pad
+press UP
+press B
+game off
+settle
+# Asleep with nothing going on.
+sleep 4
+wait 500
+press A
+game on
+wait 5000
+# The PS5 is gone in the middle of it: the log says what both ends looked like, and the session ends.
+ps5 off
+game off
+until Remote Play ended
+shot 99-gone

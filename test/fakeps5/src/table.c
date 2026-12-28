@@ -1,5 +1,6 @@
 /* The console side of the tests: ps5upload's real file runners, plus canned answers for what needs
  * a PS5 (drives, sensors), and the server settings a real helper uses. */
+#define _GNU_SOURCE /* memmem, whose answer is used as a pointer below */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,7 +71,43 @@ static int run_shutdown(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     return text(cx, "{}");
 }
 
+/* The console's own Tailscale device (method 198), as far as the app looks: off at first; after
+ * "enable" it waits for a sign-in for two questions, then runs at the address in FAKEPS5_TAIL. */
+static int g_tn_on, g_tn_asked;
+static char g_tn_allow[256];
+static int run_tailnet(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    char s[900];
+    const char *ip = getenv("FAKEPS5_TAIL");
+    const uint8_t *add;
+    if (!ip) ip = "100.64.0.5";
+    if (memmem(q, n, "\"enable\"", 8)) {
+        /* The console cannot look names up: the app has to say where the server is. */
+        if (!memmem(q, n, "control_addr", 12)) return text(cx, "{\"ok\":false,\"err\":\"control_addr_missing\"}");
+        if (!g_tn_on) g_tn_asked = 0;
+        g_tn_on = 1;
+    } else if (memmem(q, n, "\"disable\"", 9)) {
+        g_tn_on = 0;
+    } else if (memmem(q, n, "\"allow_add\"", 11) && (add = memmem(q, n, "\"ip\":\"", 6)) != NULL) {
+        size_t have = strlen(g_tn_allow), i = 0;
+        add += 6;
+        if (have && have + 1 < sizeof g_tn_allow) g_tn_allow[have++] = ',';
+        while (add + i < q + n && add[i] != '"' && have + 1 < sizeof g_tn_allow) g_tn_allow[have++] = (char)add[i++];
+        g_tn_allow[have] = 0;
+    } else if (g_tn_on && g_tn_asked < 3) {
+        g_tn_asked++;
+    }
+    {
+        int running = g_tn_on && g_tn_asked >= 2;
+        snprintf(s, sizeof s, "{\"ok\":true,\"enabled\":%s,\"state\":\"%s\",\"login_url\":\"%s\",\"ip\":\"%s\",\"name\":\"ps5-test-ps5u\","
+                 "\"allow_mode\":\"listed\",\"allow\":\"%s\",\"warning\":\"\",\"error\":\"\"}",
+                 g_tn_on ? "true" : "false", !g_tn_on ? "off" : running ? "running" : "needs-login",
+                 g_tn_on && !running ? "https://login.tailscale.com/a/9f8e7d6c5b4a" : "", running ? ip : "", g_tn_allow);
+    }
+    return text(cx, s);
+}
+
 static const mgmt_entry_t k_table[] = {
+    {AVA1_METHOD_TAILNET, 366, 367, 0, run_tailnet},
     {AVA1_METHOD_NODE_SHUTDOWN, 22, 23, 0, run_shutdown},
     {AVA1_METHOD_FS_VOLUMES, 34, 35, 0, run_volumes},
     {AVA1_METHOD_HW_TEMPS, 34, 35, 0, run_temps},

@@ -37,7 +37,7 @@ pub mod video;
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -200,6 +200,9 @@ pub struct LiveStats {
 
 /// Ctrl: our auth, the console's SESSION_ID, then heartbeats until stopped.
 struct Ctrl {
+    /// What the heartbeat thread saw, for the log when a stream goes quiet.
+    life: Arc<CtrlLife>,
+    began: Instant,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     stream: TcpStream,
@@ -231,7 +234,30 @@ impl Ctrl {
     }
 }
 
+/// When the console was last heard on ctrl (ms after the start), its heartbeats, and why the
+/// thread ended if it has.
+#[derive(Default)]
+struct CtrlLife {
+    heard_ms: AtomicU64,
+    beats: AtomicU64,
+    why: Mutex<Option<String>>,
+}
+
 impl Ctrl {
+    /// For the log: is ctrl (TCP) still alive while the stream (UDP) is silent? If it is, the
+    /// console is there and reachable; if both are silent, the way to it is gone.
+    fn state(&self) -> String {
+        if let Some(why) = self.life.why.lock().ok().and_then(|w| w.clone()) {
+            return format!("the control connection ended ({why})");
+        }
+        let ago = (self.began.elapsed().as_millis() as u64).saturating_sub(self.life.heard_ms.load(Ordering::Relaxed));
+        format!(
+            "the control connection is open, the console last heard on it {:.1} s ago ({} heartbeats so far)",
+            ago as f64 / 1000.0,
+            self.life.beats.load(Ordering::Relaxed)
+        )
+    }
+
     /// The heartbeat thread stopped on its own: the console closed ctrl, or it broke. The
     /// console's heartbeats then go unanswered and the session is over.
     fn ended(&self) -> bool {
@@ -348,6 +374,12 @@ fn ctrl_open(
         crate::rp_regist::reply_for_log(&reply),
         t0.elapsed().as_millis()
     );
+    let said = |k: &str| reply.headers.iter().find(|(h, _)| h == k).map_or("?", |(_, v)| v.as_str());
+    crate::core_debug!(
+        "rp ctrl: {host}: the console's own link: signal {} dBm, {} %",
+        said("rp-rssi-dbm"),
+        said("rp-rssi-percent")
+    );
     if reply.code != 200 {
         let reason = reply
             .headers
@@ -384,6 +416,8 @@ fn ctrl_open(
     };
     let tw = writer.clone();
     let stop_t = stop.clone();
+    let (life, began) = (Arc::new(CtrlLife::default()), Instant::now());
+    let life_t = life.clone();
     // With the keyboard on, the console's messages are read, not only its heartbeats: each
     // payload is decrypted on its counter, which carries on from the session id's.
     let (kb_tx, kb_rx) = if keyboard {
@@ -397,11 +431,17 @@ fn ctrl_open(
         .spawn(move || {
             let mut pending = pending;
             let mut buf = [0u8; 2048];
+            let end = |why: String| {
+                if let Ok(mut w) = life_t.why.lock() {
+                    *w = Some(why);
+                }
+            };
             while !stop_t.load(Ordering::Relaxed) {
                 while pending.len() >= 8 {
                     let size = u32::from_be_bytes(pending[0..4].try_into().unwrap()) as usize;
                     // Out of step: nothing after this can be read, heartbeats included.
                     if size > 8192 {
+                        end("its messages could no longer be read".into());
                         return;
                     }
                     if pending.len() < 8 + size {
@@ -419,24 +459,39 @@ fn ctrl_open(
                         }
                     }
                     pending.drain(..8 + size);
-                    if kind == CTRL_HEARTBEAT_REQ && !heartbeat_reply(&mut ts, tw.as_deref()) {
-                        return;
+                    if kind == CTRL_HEARTBEAT_REQ {
+                        life_t.beats.fetch_add(1, Ordering::Relaxed);
+                        if !heartbeat_reply(&mut ts, tw.as_deref()) {
+                            end("our answer to its heartbeat could not be sent".into());
+                            return;
+                        }
                     }
                 }
                 match ts.read(&mut buf) {
-                    Ok(0) => return,
-                    Ok(n) => pending.extend_from_slice(&buf[..n]),
+                    Ok(0) => {
+                        end("the console closed it".into());
+                        return;
+                    }
+                    Ok(n) => {
+                        life_t.heard_ms.store(began.elapsed().as_millis() as u64, Ordering::Relaxed);
+                        pending.extend_from_slice(&buf[..n])
+                    }
                     Err(e)
                         if matches!(
                             e.kind(),
                             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                         ) => {}
-                    Err(_) => return,
+                    Err(e) => {
+                        end(format!("reading from the console failed: {e}"));
+                        return;
+                    }
                 }
             }
         })?;
     Ok((
         Ctrl {
+            life,
+            began,
             stop,
             thread: Some(thread),
             stream: s,
@@ -929,6 +984,24 @@ pub struct StreamReport {
 const SILENCE_LIMIT: Duration = Duration::from_secs(15);
 /// After ctrl closes, this long for the console's DISCONNECT (and its reason) to arrive.
 const CTRL_GONE_GRACE: Duration = Duration::from_secs(3);
+/// Silence this long is written down, with what is known of both ends, long before it ends the
+/// stream: the log then says whether the way to the console went or the console went quiet.
+const QUIET_NOTE: Duration = Duration::from_secs(2);
+/// The stream's own thread not running for this long means the device slept (its connections
+/// do not live through that) or the app was held: the session is over either way.
+const HELD_LIMIT: Duration = Duration::from_secs(5);
+
+/// What both ends looked like when the stream was silent, for the log.
+fn quiet_facts(takion: &Takion, ctrl: &Ctrl) -> String {
+    format!(
+        "{}; sends that failed in passing {}, receives {}{}; {}",
+        crate::sys::link(),
+        takion.io_soft_errors,
+        takion.io_soft_recv.get(),
+        takion.io_last_soft.borrow().as_ref().map(|e| format!(" (the last, {e})")).unwrap_or_default(),
+        ctrl.state()
+    )
+}
 /// After our DISCONNECT, this long for the console to acknowledge it (resent meanwhile).
 const DISCONNECT_WAIT: Duration = Duration::from_secs(1);
 
@@ -1193,14 +1266,36 @@ pub fn run_stream(
     let mut last_idr: Option<Instant> = None;
     let (mut state_seq, mut history_seq) = (0u16, 0u16);
     let mut ctrl_gone: Option<Instant> = None;
+    let mut quiet: Option<Instant> = None;
+    let mut turn = Instant::now();
+    crate::core_debug!("rp stream: {host}: {}", crate::sys::link());
     let mut quality: Option<proto::ConnectionQuality> = None;
     let result = loop {
         if started.elapsed() > max || sink.stopped() {
             break Ok(());
         }
+        // The Switch slept (the power button, or it was left alone): every connection is gone.
+        let held = std::mem::replace(&mut turn, Instant::now()).elapsed();
+        if held > HELD_LIMIT {
+            crate::core_debug!("rp stream: {host}: this side stood still for {} ms: the session is over", held.as_millis());
+            break Err(anyhow!("the Switch was asleep for {} s, which ended the session", held.as_secs()));
+        }
+        let silent = takion.last_rx.elapsed();
+        if silent >= QUIET_NOTE && quiet.is_none() {
+            quiet = Some(takion.last_rx);
+            crate::core_debug!("rp stream: {host}: nothing from the console for {} ms. {}", silent.as_millis(), quiet_facts(&takion, &ctrl));
+        } else if let Some(since) = quiet.filter(|_| silent < QUIET_NOTE) {
+            quiet = None;
+            crate::core_debug!(
+                "rp stream: {host}: the console sends again, after {} ms of silence. {}",
+                since.elapsed().saturating_sub(silent).as_millis(),
+                quiet_facts(&takion, &ctrl)
+            );
+        }
         // A console that went quiet, or closed ctrl, would leave the page on a frozen picture
         // for as long as it stayed open: end the stream and say why.
         if takion.last_rx.elapsed() > SILENCE_LIMIT {
+            crate::core_debug!("rp stream: {host}: still nothing after {} s. {}", SILENCE_LIMIT.as_secs(), quiet_facts(&takion, &ctrl));
             break Err(anyhow!(
                 "the console stopped sending: nothing for {} s (the network dropped, or the console ended the stream)",
                 SILENCE_LIMIT.as_secs()

@@ -1,6 +1,11 @@
 //! The app without a Switch: reads a script, writes pictures. `sim <dir> <elf> <out> <font>...`
 //! Lines: `press A [n]`, `tap x y`, `hold x y`, `drag x y x2 y2`, `text words`, `notext`,
 //! `settle`, `wait ms`, `mark` and `within ms`, `free` (no dialog is open), `until text` (a dialog or a toast holding it), `code file`, `shown title` (that dialog is on the screen), `shot name`.
+#[cfg(ps5nx_loop)]
+extern "C" {
+    fn ps5nx_test_sleep();
+}
+
 #[cfg(not(target_os = "horizon"))]
 fn main() {
     use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, portal::Scene, standin, view};
@@ -55,6 +60,28 @@ fn main() {
         match op {
             // The network side stops answering, as when the system's network service holds it.
             "jam" => app.client.inner.later(|_, rt| (0..3).for_each(|_| drop(rt.spawn(async { std::thread::sleep(Duration::from_secs(40)) })))),
+            // `sleep 7`: the Switch sleeps for so many seconds. Nothing of the app runs, and (with the
+            // Switch's own loop) the network side's wake-up socket is dead when it wakes.
+            "sleep" => {
+                #[cfg(ps5nx_loop)]
+                unsafe {
+                    ps5nx_test_sleep()
+                };
+                // A child that only stops us, waits and lets us go on (there is no shell in here).
+                unsafe {
+                    let me = libc::getpid();
+                    let child = libc::fork();
+                    if child == 0 {
+                        libc::kill(me, libc::SIGSTOP);
+                        libc::sleep(n[0] as u32);
+                        libc::kill(me, libc::SIGCONT);
+                        libc::_exit(0);
+                    }
+                    assert!(child > 0 && libc::waitpid(child, std::ptr::null_mut(), 0) == child, "{line}");
+                }
+            }
+            // The dead socket was replaced (only the Switch's loop has one).
+            "mended" => assert!(!cfg!(ps5nx_loop) || mended() > 0, "{line}"),
             // `mark`, then `within 1500`: no more than so many ms went by since.
             "mark" => mark = Instant::now(),
             "within" => {
@@ -145,6 +172,17 @@ fn main() {
             "saved" => {
                 let (want, name) = rest.strip_prefix('!').map_or((true, rest), |n| (false, n));
                 assert_eq!(app.home.iter().any(|c| c.shown() == name), want, "{line}: {:?}", app.home);
+            }
+            // The saved PS5 has another address at home now: `moved 127.0.0.1 192.0.2.1`.
+            "moved" => {
+                let (from, to) = rest.split_once(' ').unwrap();
+                app.client.moved(from, to);
+                app.home = app.client.inner.consoles();
+            }
+            // What the app says about the connected PS5 holds this, `about through Tailscale`; or not, `about !through`.
+            "about" => {
+                let (want, text) = rest.strip_prefix('!').map_or((true, rest), |t| (false, t));
+                assert_eq!(app.about.contains(text), want, "{line}: {}", app.about);
             }
             "linked" => assert_eq!(app.linked.as_ref().map(|c| c.shown()), Some(rest), "{line}"),
             // A row of the Play tab with its value: `row Remote Play Off`.

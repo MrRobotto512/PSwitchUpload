@@ -1,34 +1,5 @@
-//! What the Remote Play code copied from ps5upload expects around it there: its router (this app
-//! has only the home network), its logging, and its calls to the helper.
-pub mod route {
-    use std::net::SocketAddr;
-    use std::time::Duration;
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum Via {
-        Lan,
-    }
-    impl Via {
-        pub fn is_tailnet(&self) -> bool {
-            false
-        }
-    }
-    pub fn dial(_host: &str, _port: u16, _udp: bool) -> Option<SocketAddr> {
-        None
-    }
-    pub fn via(_host: &str) -> Via {
-        Via::Lan
-    }
-    pub fn way(_host: &str, _dialed: &str) -> &'static str {
-        "the home network"
-    }
-    pub fn wait_for(_host: &str, home: Duration, _tailnet: Duration) -> Duration {
-        home
-    }
-    pub fn home_failed(_host: &str, _what: &str) -> bool {
-        false
-    }
-}
+//! What the Remote Play code copied from ps5upload expects around it there: its router (`away`), its logging, and its calls to the helper.
+pub use crate::away::route;
 
 /// From ps5upload's `net.rs`.
 pub mod net {

@@ -597,18 +597,20 @@ dependencies = [
 
 [[package]]
 name = "ps5nx-core"
-version = "0.3.4"
+version = "0.4.1"
 dependencies = [
  "aes",
  "aes-gcm",
  "anyhow",
  "ava1",
  "base64",
+ "cc",
  "cfb-mode",
  "getrandom 0.4.4",
  "hmac",
  "k256",
  "libc",
+ "qrcodegen",
  "rustls",
  "serde",
  "serde_json",
@@ -618,6 +620,12 @@ dependencies = [
  "ttf-parser",
  "webpki-roots",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quote"

@@ -1,0 +1,48 @@
+# Away from home with a Switch that never learned the PS5's Tailscale address at home: it finds
+# its saved PS5 among the devices of the network, by the key that PS5 was paired with.
+# Needs FAKE_HELPER=1 PS5NX_AWAY_FAKE=100.64.0.5=127.0.0.1 PS5NX_TAILNET_CONTROL=http://127.0.0.1:9
+wait 100
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+about !through Tailscale
+# Tailscale was never on at home: nothing is known about the PS5 there. Then the Switch leaves.
+press R 3
+press DOWN 2
+press A
+settle
+moved 127.0.0.1 192.0.2.1
+# At work: the Switch signs in, and the saved PS5 is found.
+press UP
+press A
+until Play your PS5 from anywhere
+press A
+until Scan this
+until Found on Tailscale
+shot 80-found
+until 1 saved PS5 can be reached
+press B
+press DOWN
+press A
+wait 300
+settle
+about through Tailscale (direct
+shot 81-away
+# Its address can be typed too. (The Console tab's cursor is still on Disconnect.)
+press R 3
+press A
+settle
+press X
+press DOWN 3
+shot 82-menu
+press A
+text 100.64.0.5
+wait 300
+press X
+shown PS5-Test
+shot 83-typed

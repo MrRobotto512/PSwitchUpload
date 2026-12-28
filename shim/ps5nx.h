@@ -45,6 +45,7 @@ void ps5nx_random(void *buf, size_t len);
 int ps5nx_new_file(const char *path, uint64_t size);
 int ps5nx_space(uint64_t *free, uint64_t *total);
 uint32_t ps5nx_ip(void);
+uint32_t ps5nx_link(void);
 void ps5nx_log(const char *line);
 int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible);
 int ps5nx_video(const uint8_t *au, size_t len);

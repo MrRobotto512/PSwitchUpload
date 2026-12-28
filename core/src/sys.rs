@@ -13,6 +13,7 @@ mod imp {
         fn ps5nx_new_file(path: *const c_char, size: u64) -> c_int;
         fn ps5nx_space(free: *mut u64, total: *mut u64) -> c_int;
         fn ps5nx_ip() -> u32;
+        fn ps5nx_link() -> u32;
         fn ps5nx_log(line: *const c_char);
         fn ps5nx_is_nsp() -> bool;
         fn ps5nx_install_nsp(path: *const c_char, parts: *const Part, n: usize, why: *mut c_char, cap: usize) -> c_int;
@@ -78,6 +79,25 @@ mod imp {
         let ip = unsafe { ps5nx_ip() };
         (ip != 0).then(|| std::net::Ipv4Addr::from(ip.to_ne_bytes()))
     }
+    /// The Switch's own connection, for the log.
+    pub fn link() -> String {
+        let v = unsafe { ps5nx_link() };
+        if v == 0 {
+            return "this Switch has no network connection".into();
+        }
+        let kind = match (v >> 8) & 0xff {
+            1 => "Wi-Fi",
+            2 => "a cable",
+            _ => "a network",
+        };
+        let state = if v >> 24 == 4 { "connected" } else { "still connecting" };
+        format!("this Switch is on {kind}, signal {} of 3, {state}{}", (v >> 16) & 0xff, ip().map(|a| format!(", at {a}")).unwrap_or_default())
+    }
+    /// Its Wi-Fi signal, 0 to 3.
+    pub fn bars() -> Option<u32> {
+        let v = unsafe { ps5nx_link() };
+        ((v >> 8) & 0xff == 1).then_some((v >> 16) & 0xff)
+    }
     pub fn log(s: &str) {
         if let Ok(c) = CString::new(s) {
             unsafe { ps5nx_log(c.as_ptr()) }
@@ -111,12 +131,18 @@ mod imp {
         log(&format!("replacing with {}", p.display()));
         Ok(())
     }
+    pub fn link() -> String {
+        std::env::var("PS5NX_LINK").unwrap_or_else(|_| "this side's own connection is not asked here".into())
+    }
+    pub fn bars() -> Option<u32> {
+        None
+    }
     pub fn log(s: &str) {
         eprintln!("ps5nx: {s}");
     }
 }
 
-pub use imp::{install_nsp, ip, is_nsp, log, new_file, replace_nro, space};
+pub use imp::{bars, install_nsp, ip, is_nsp, link, log, new_file, replace_nro, space};
 
 /// Whether to log every step of the Remote Play handshake: always on the Switch, where the log
 /// is all there is to go by when it does not work.

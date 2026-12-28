@@ -636,7 +636,7 @@ fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
     let mut waits = 0;
     let text = loop {
         (s.tell)(PlayEvent::Step("Asking the PS5".into()));
-        let mut sink = Sink { s, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0) };
+        let mut sink = Sink { s, host, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0) };
         let r = rp_stream::run_stream(host, creds, s.set.stream(), Duration::from_secs(48 * 3600), &mut sink);
         s.machine.rumble(0, 0);
         if s.stop.load(Relaxed) {
@@ -679,6 +679,7 @@ fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
 
 struct Sink<'a> {
     s: &'a Arc<Shared>,
+    host: &'a str,
     map: Mapper,
     queue: VecDeque<ControllerState>,
     began: Instant,
@@ -796,7 +797,9 @@ impl Sink<'_> {
         // Every 10 s, and whenever something is wrong.
         let s = self.began.elapsed().as_secs();
         if s % 10 == 0 || l.frames_lost > 0 || skipped > 0 {
-            crate::sys::log(&format!("Remote Play: {text}"));
+            let wifi = crate::sys::bars().map(|b| format!("  wifi {b}/3")).unwrap_or_default();
+            let way = crate::away::words(self.host).map(|w| format!("  {w}")).unwrap_or_default();
+            crate::sys::log(&format!("Remote Play: {text}{wifi}{way}"));
         }
         (self.s.tell)(PlayEvent::Stats(text));
     }

@@ -14,6 +14,7 @@ pub(crate) use {clog, core_debug};
 pub mod app_gen; // copied from ps5upload (engine/crates/ps5upload-ava1), generated there
 pub mod app;
 mod around;
+pub mod away;
 pub use around::*;
 pub mod client;
 #[rustfmt::skip]
@@ -42,6 +43,7 @@ pub mod rp_stream;
 #[cfg(not(target_os = "horizon"))]
 pub mod standin;
 pub mod sys;
+pub mod tailnet; // copied from ps5upload (engine/crates/ps5upload-tailnet)
 pub mod transfer;
 pub mod update;
 pub mod view;

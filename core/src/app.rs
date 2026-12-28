@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
-use crate::client::{join, Client, Console, Entry, Event, Hardware, Switch, Volume, Why};
+use crate::away::Phase;
+use crate::client::{join, Client, Console, Entry, Event, Hardware, Ps5Tail, Switch, TailOp, Volume, Why};
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
@@ -119,6 +120,31 @@ pub enum Then {
     CheckUpdate,
     Update(Release),
     StopUpdate,
+    /// This Switch's own Tailscale: what it is doing.
+    Tail,
+    TailOn,
+    TailOff,
+    AskTailForget,
+    TailForget,
+    /// A new sign-in after the old one ran out.
+    TailAgain,
+    /// The connected PS5's own Tailscale.
+    Ps5Tail,
+    Ps5TailOn,
+    Ps5TailOff,
+    /// Reach the connected PS5 through Tailscale from home, to see it work; or stop that.
+    TailTry(bool),
+    /// Look for the saved PS5s among the devices of the Tailscale network.
+    TailSearch,
+    /// Asks for the Tailscale address of the saved PS5 at this address.
+    AskTail(String),
+}
+
+/// A dialog that follows what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Live {
+    Tail,
+    Ps5Tail,
 }
 
 impl std::fmt::Debug for Transfer {
@@ -150,6 +176,9 @@ pub struct Dialog {
     pub spin: bool,
     /// What B does.
     back: Then,
+    /// A link drawn as a picture to scan; empty: none.
+    pub qr: String,
+    live: Option<Live>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +190,8 @@ enum Ask {
     Passcode,
     /// The person's name for the PS5 at this address.
     Name(String),
+    /// The Tailscale address of the saved PS5 at this address.
+    Tail(String),
 }
 
 /// How long a PS5's own name may be: it has to fit its row.
@@ -312,6 +343,13 @@ pub struct App {
     /// The new version is being put in place, and which one it is.
     installing: bool,
     new_version: Option<Release>,
+    /// This Switch's own Tailscale, as last looked at.
+    pub tail: crate::away::Summary,
+    /// The connected PS5's, once it has said.
+    ps5_tail: Option<Ps5Tail>,
+    /// The person waits for the PS5's answer about it.
+    tail_wait: bool,
+    tail_asked: u64,
 }
 
 impl App {
@@ -366,6 +404,10 @@ impl App {
             updating: None,
             installing: false,
             new_version: None,
+            tail: crate::away::summary(),
+            ps5_tail: None,
+            tail_wait: false,
+            tail_asked: 0,
         }
     }
 
@@ -542,6 +584,36 @@ impl App {
             self.rate = Rate::default();
         }
         self.dirty |= running.is_some() || spinning;
+        let now = crate::away::summary();
+        if now != self.tail {
+            let came_up = now.phase == Phase::Running && self.tail.phase != Phase::Running;
+            // A saved PS5 whose Tailscale address the Switch never learned at home is looked for
+            // among the devices that may be one, whenever those change.
+            let look = now.phase == Phase::Running && !now.maybe.is_empty() && (came_up || now.maybe != self.tail.maybe) && self.home.iter().any(|c| c.tail.is_empty() && !c.key.is_empty());
+            self.tail = now;
+            if look {
+                self.client.tail_search(false);
+            }
+            self.dirty = true;
+            match self.dialog.as_ref().and_then(|d| d.live) {
+                Some(Live::Tail) => self.tail_panel(),
+                Some(Live::Ps5Tail) => self.ps5_tail_panel(),
+                None => {}
+            }
+            // The PS5 keeps a list of the devices that may reach it: this Switch has an address
+            // to put on it only now.
+            if let Some(c) = self.linked.as_ref().filter(|_| came_up) {
+                self.client.ps5_tail(c.host.clone(), TailOp::Status, false);
+            }
+        }
+        // While the PS5 is on its way onto Tailscale, its panel asks again.
+        let settled = self.ps5_tail.as_ref().is_none_or(|t| !t.enabled || t.state == "running");
+        if self.dialog.as_ref().is_some_and(|d| d.live == Some(Live::Ps5Tail)) && !settled && self.ms >= self.tail_asked + 2000 {
+            self.tail_asked = self.ms;
+            if let Some(c) = &self.linked {
+                self.client.ps5_tail(c.host.clone(), TailOp::Status, true);
+            }
+        }
         if self.linked.is_some() && self.up && self.tab == Tab::Console && self.ms >= self.asked_hw + 5000 {
             self.asked_hw = self.ms;
             self.client.hardware();
@@ -574,22 +646,165 @@ impl App {
     fn busy(&mut self, title: &str, text: &str, back: Then) {
         let choices = if matches!(back, Then::Nothing) { Vec::new() } else { vec![choice("Cancel", back.clone())] };
         self.client.inner.alive.did(title);
-        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur: 0, menu: false, spin: true, back });
+        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur: 0, menu: false, spin: true, back, qr: String::new(), live: None });
     }
 
     /// The last choice is the safe one, and what B does. Dangerous questions start on it.
     fn question(&mut self, title: impl Into<String>, text: impl Into<String>, choices: Vec<Choice>) {
         let back = choices.last().map_or(Then::Nothing, |c| c.then.clone());
         let cur = if choices.first().is_some_and(|c| c.danger) { choices.len() - 1 } else { 0 };
-        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur, menu: false, spin: false, back });
+        self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur, menu: false, spin: false, back, qr: String::new(), live: None });
     }
 
     fn menu(&mut self, title: impl Into<String>, choices: Vec<Choice>) {
-        self.dialog = Some(Dialog { title: title.into(), text: String::new(), choices, cur: 0, menu: true, spin: false, back: Then::Nothing });
+        self.dialog = Some(Dialog { title: title.into(), text: String::new(), choices, cur: 0, menu: true, spin: false, back: Then::Nothing, qr: String::new(), live: None });
     }
 
     fn tell(&mut self, title: &str, text: impl Into<String>) {
         self.question(title, text, vec![choice("OK", Then::Nothing)]);
+    }
+
+    /// A dialog that is rebuilt while it is open keeps its place.
+    fn live(&mut self, live: Live, title: &str, text: String, choices: Vec<Choice>, qr: String, spin: bool) {
+        // It changes under the person's thumb: unless the first choice is the next step of
+        // setting up, it starts on the last one, which only closes it.
+        let start = if matches!(choices[0].then, Then::TailOn | Then::TailAgain | Then::Ps5TailOn) { 0 } else { choices.len() - 1 };
+        let cur = self.dialog.as_ref().filter(|d| d.live == Some(live) && d.choices.len() == choices.len()).map_or(start, |d| d.cur);
+        self.dialog = Some(Dialog { title: title.into(), text, choices, cur, menu: false, spin, back: Then::Nothing, qr, live: Some(live) });
+        self.dirty = true;
+    }
+
+    /// What the row on the first screen says.
+    pub fn tail_words(&self) -> String {
+        match &self.tail.phase {
+            Phase::Off => "Off".into(),
+            Phase::Starting => "Connecting".into(),
+            Phase::NeedsLogin(_) => "Waiting for you to sign in".into(),
+            Phase::WaitApproval => "Waiting for approval".into(),
+            Phase::Running => self.tail.ip.map_or("On".into(), |ip| format!("On, {ip}")),
+            Phase::Paused => "No network".into(),
+            Phase::SignedOut => "Signed out".into(),
+        }
+    }
+
+    /// This Switch's own Tailscale: what it is doing, and what can be done about it.
+    fn tail_panel(&mut self) {
+        let s = self.tail.clone();
+        let (mut choices, mut qr, mut spin) = (Vec::new(), String::new(), false);
+        let mut text = match &s.phase {
+            Phase::Off => {
+                choices.push(choice(if s.signed { "Turn on" } else { "Sign in to Tailscale" }, Then::TailOn));
+                "Play your PS5 from anywhere through your own Tailscale network, with no ports opened on your router. This Switch joins it as a device of its own. The PS5 joins it too: connect to it at home and choose Tailscale in its Console tab.".to_string()
+            }
+            Phase::Starting => {
+                spin = true;
+                choices.push(choice("Turn off", Then::TailOff));
+                "Connecting to Tailscale.".into()
+            }
+            Phase::NeedsLogin(url) => {
+                qr = url.clone();
+                choices.push(choice("Cancel the sign-in", Then::TailOff));
+                format!("Scan this with your phone, or open {url} on any device, and sign in to your Tailscale account. Nothing is typed on the Switch, and this screen goes on by itself.")
+            }
+            Phase::WaitApproval => {
+                choices.push(choice("Turn off", Then::TailOff));
+                "Signed in. Your Tailscale network has its owner approve new devices: approve this Switch on Tailscale's admin page, under Machines.".into()
+            }
+            Phase::Running => {
+                if self.home.iter().any(|c| c.tail.is_empty() && !c.key.is_empty()) {
+                    choices.push(choice("Look for my PS5s", Then::TailSearch));
+                }
+                choices.push(choice("Turn off", Then::TailOff));
+                choices.push(danger("Sign out", Then::AskTailForget));
+                let me = match s.ip {
+                    Some(ip) => format!("This Switch is on your Tailscale network as {}, at {ip}.", s.name),
+                    None => "This Switch is on your Tailscale network.".into(),
+                };
+                let reach = match s.reachable {
+                    0 => "No saved PS5 is known on Tailscale yet. At home, connect to your PS5 and choose Tailscale in its Console tab; away from home, choose “Look for my PS5s”.".to_string(),
+                    1 => "1 saved PS5 can be reached away from home. Keep it switched on: in rest mode it leaves Tailscale.".into(),
+                    n => format!("{n} saved PS5s can be reached away from home. Keep them switched on: in rest mode they leave Tailscale."),
+                };
+                format!("{me} {reach}")
+            }
+            Phase::Paused => {
+                choices.push(choice("Turn off", Then::TailOff));
+                "There is no network right now. Tailscale connects again by itself.".into()
+            }
+            Phase::SignedOut => {
+                choices.push(choice("Sign in again", Then::TailAgain));
+                choices.push(choice("Turn off", Then::TailOff));
+                "The sign-in of this Switch ran out, or it was removed from your Tailscale network.".into()
+            }
+        };
+        if !s.warn.is_empty() && s.phase == Phase::Running {
+            text = format!("{text} Tailscale says: {}.", s.warn.trim_end_matches('.'));
+        }
+        if !s.error.is_empty() && s.phase != Phase::Running && s.phase != Phase::Off {
+            text = format!("{text} The last problem: {}.", s.error.trim_end_matches('.'));
+        }
+        choices.push(choice("Close", Then::Nothing));
+        self.live(Live::Tail, "Tailscale", text, choices, qr, spin);
+    }
+
+    /// The connected PS5's own Tailscale device, which its helper runs.
+    fn ps5_tail_panel(&mut self) {
+        let Some(t) = self.ps5_tail.clone() else { return };
+        let (mut choices, mut qr, mut spin) = (Vec::new(), String::new(), false);
+        let mine = self.tail.ip.filter(|_| self.tail.phase == Phase::Running);
+        let host = self.linked.as_ref().map_or(String::new(), |c| c.host.clone());
+        // Through Tailscale the app changes nothing about the way it came.
+        let (away, tried) = (crate::away::is_away(&host), crate::away::is_forced(&host));
+        let mut text = match (t.enabled, t.state.as_str()) {
+            (true, "running") if away => {
+                if tried {
+                    choices.push(choice("Back to the home network", Then::TailTry(false)));
+                }
+                let how = crate::away::words_shown(&host, &self.tail).unwrap_or("through Tailscale".into());
+                format!("This PS5 is reached {how} right now{}. Remote Play, files and transfers work this way; sending the helper needs your home network.", if tried { ", because you are trying it" } else { "" })
+            }
+            (false, _) => {
+                choices.push(choice("Put this PS5 on Tailscale", Then::Ps5TailOn));
+                "This PS5 is not on Tailscale. On your Tailscale network this Switch reaches it from anywhere. The PS5 serves only Remote Play and PS5Upload there, and only to the devices on its own list.".to_string()
+            }
+            (true, "needs-login") if !t.login_url.is_empty() => {
+                qr = t.login_url.clone();
+                choices.push(choice("Cancel", Then::Ps5TailOff));
+                format!("Scan this with your phone, or open {} on any device, and sign in to your Tailscale account to add the PS5. This screen goes on by itself.", t.login_url)
+            }
+            (true, "running") => {
+                let ready = mine.is_some_and(|me| t.allow_all || t.allowed.contains(&me));
+                if ready {
+                    choices.push(choice("Try it now, from home", Then::TailTry(true)));
+                }
+                choices.push(choice("Take it off Tailscale", Then::Ps5TailOff));
+                let it = match t.ip {
+                    Some(ip) => format!("This PS5 is on your Tailscale network as {}, at {ip}.", t.name),
+                    None => "This PS5 is on your Tailscale network.".into(),
+                };
+                let me = match mine {
+                    Some(me) if t.allow_all || t.allowed.contains(&me) => "This Switch may reach it from anywhere. Keep the PS5 switched on: in rest mode it leaves Tailscale.",
+                    Some(_) => "This Switch is not on its list of devices yet. Close this and open it again in a moment.",
+                    None => "This Switch is not on Tailscale itself yet: choose “This Switch” below.",
+                };
+                format!("{it} {me}")
+            }
+            (true, "wait-approval") => {
+                choices.push(choice("Take it off Tailscale", Then::Ps5TailOff));
+                "The PS5 is signed in. Your Tailscale network has its owner approve new devices: approve the PS5 on Tailscale's admin page, under Machines.".into()
+            }
+            (true, state) => {
+                spin = true;
+                choices.push(choice("Take it off Tailscale", Then::Ps5TailOff));
+                format!("The PS5 is connecting to Tailscale ({state}).")
+            }
+        };
+        if !t.error.is_empty() && t.state != "running" && t.enabled {
+            text = format!("{text} The last problem: {}.", t.error.trim_end_matches('.'));
+        }
+        choices.push(choice(&format!("This Switch: {}", self.tail_words()), Then::Tail));
+        choices.push(choice("Close", Then::Nothing));
+        self.live(Live::Ps5Tail, "Tailscale on the PS5", text, choices, qr, spin);
     }
 
     fn look_at_switch(&self, why: Why) {
@@ -614,6 +829,52 @@ impl App {
         // An answer to something given up on.
         let wanted = self.trying.is_some();
         match e {
+            Event::TailFound { asked, found } => {
+                self.home = self.client.inner.consoles();
+                self.tail_wait = false;
+                let names: Vec<String> = found.iter().filter_map(|(h, _)| self.home.iter().find(|c| c.host == *h)).map(|c| c.shown().to_string()).collect();
+                if asked {
+                    self.dialog = None;
+                }
+                match names.len() {
+                    0 if asked => self.tell("No saved PS5 answered on Tailscale", "A PS5 is found when it is switched on, its own Tailscale is on, and this Switch is on its list of devices: all three are set from its Console tab at home, or in PS5Upload on a computer there. You can also type its Tailscale address: X on the saved PS5, then Tailscale address."),
+                    0 => {}
+                    _ => self.say(format!("Found on Tailscale: {}. It can be reached away from home now.", names.join(", ")), false),
+                }
+            }
+            Event::TailTried { host, on, done } => match done {
+                // Connected again, the other way.
+                Ok(()) => {
+                    if let Some(c) = self.home.iter().find(|c| c.host == host).cloned() {
+                        self.client.disconnect();
+                        self.linked = None;
+                        self.run(Then::Connect(c));
+                    }
+                }
+                Err(e) => self.tell(if on { "Tailscale could not be tried" } else { "Tailscale" }, e),
+            },
+            Event::TailSet(r) => {
+                if let Err(e) = r {
+                    self.tell("Tailscale did not start", e);
+                }
+            }
+            Event::Tail { host, asked, state } => {
+                if self.linked.as_ref().is_none_or(|c| c.host != host) {
+                    return;
+                }
+                let looking = std::mem::take(&mut self.tail_wait) || self.dialog.as_ref().is_some_and(|d| d.live == Some(Live::Ps5Tail));
+                match state {
+                    Ok(t) => {
+                        self.ps5_tail = Some(t);
+                        self.home = self.client.inner.consoles();
+                        if asked && looking {
+                            self.ps5_tail_panel();
+                        }
+                    }
+                    Err(e) if asked && looking => self.tell("Tailscale on the PS5", e),
+                    Err(e) => crate::sys::log(&format!("tailscale: {host} did not say: {e}")),
+                }
+            }
             Event::Linked { host, name, about } => {
                 if !wanted {
                     return self.client.disconnect();
@@ -623,7 +884,8 @@ impl App {
                 self.home = self.client.inner.consoles();
                 self.home_cur = 0;
                 let label = self.home.iter().find(|c| c.host == host).map_or(String::new(), |c| c.label.clone());
-                self.linked = Some(Console { host: host.clone(), name, key: String::new(), label });
+                self.linked = Some(Console { host: host.clone(), name, label, ..Default::default() });
+                self.ps5_tail = None;
                 (self.about, self.up, self.tab, self.active) = (about, true, Tab::Play, 1);
                 self.panes[1] = Pane::new(true);
                 self.hardware = None;
@@ -984,7 +1246,7 @@ impl App {
 
     fn home_key(&mut self, k: u32) {
         let found = self.home_found();
-        let (saved, all) = (self.home.len(), self.home.len() + found.len() + 3);
+        let (saved, all) = (self.home.len(), self.home.len() + found.len() + 4);
         match k {
             key::UP => self.home_cur = (self.home_cur + all - 1) % all,
             key::DOWN => self.home_cur = (self.home_cur + 1) % all,
@@ -999,8 +1261,10 @@ impl App {
                 } else if let Some(f) = found.get(i - saved) {
                     self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), ..Default::default() }));
                 } else if i == all - 1 {
+                    self.run(Then::Tail);
+                } else if i == all - 2 {
                     self.run(Then::CheckUpdate);
-                } else if i == all - 3 {
+                } else if i == all - 4 {
                     if !self.scan.busy {
                         self.scan = Scan { found: Vec::new(), busy: true, ran: false };
                         self.home_cur = saved;
@@ -1022,6 +1286,7 @@ impl App {
                         choice("Connect", Then::Connect(c.clone())),
                         choice("Send the helper", Then::Launch(c.clone())),
                         choice("Rename", Then::NamePs5(c.host.clone())),
+                        choice(&if c.tail.is_empty() { "Tailscale address".to_string() } else { format!("Tailscale address: {}", c.tail) }, Then::AskTail(c.host.clone())),
                         danger("Forget this PS5", Then::Forget(c.host.clone())),
                     ];
                     if !c.label.is_empty() {
@@ -1324,8 +1589,10 @@ impl App {
 
     fn console_key(&mut self, k: u32) {
         match k {
-            key::UP | key::DOWN | key::LEFT | key::RIGHT => self.con_cur ^= 1,
-            key::A if self.con_cur == 0 => {
+            key::UP | key::LEFT => self.con_cur = (self.con_cur + 2) % 3,
+            key::DOWN | key::RIGHT => self.con_cur = (self.con_cur + 1) % 3,
+            key::A if self.con_cur == 0 => self.run(Then::Ps5Tail),
+            key::A if self.con_cur == 1 => {
                 let c = self.saved();
                 let working = self.client.inner.queue.running();
                 let text = if working { "The running transfer pauses, and goes on by itself afterwards." } else { "This restarts the helper on the PS5. It takes about half a minute." };
@@ -1428,7 +1695,7 @@ impl App {
     // ---- what the choices do
 
     fn run(&mut self, t: Then) {
-        match t {
+        match t.clone() {
             Then::Nothing => {}
             Then::Connect(c) => {
                 self.busy("Connecting", &format!("Asking {}", c.host), Then::GiveUp);
@@ -1572,6 +1839,8 @@ impl App {
                 if self.play_switch == Some(Switch::Off) && self.linked.as_ref().is_some_and(|c| c.host == host) {
                     return self.ask_turn_on(Then::TurnOnPlay(host, true));
                 }
+                // Each start tries the PS5's home address first again.
+                crate::away::home(&host);
                 self.busy("Starting Remote Play", "", Then::StopPlay);
                 let name = self.home.iter().find(|c| c.host == host).map_or("the PS5", |c| c.shown()).to_string();
                 let tx = self.client.inner.tx.clone();
@@ -1583,6 +1852,50 @@ impl App {
                     Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None }),
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
+            }
+            Then::Tail => self.tail_panel(),
+            Then::TailOn => {
+                self.tail.phase = Phase::Starting;
+                self.client.tail_set(true, false);
+                self.tail_panel();
+            }
+            Then::TailOff => self.client.tail_set(false, false),
+            Then::AskTailForget => self.question(
+                "Sign this Switch out of Tailscale?",
+                "It forgets its sign-in and cannot reach your PS5 away from home until you sign it in again. It stays in the list of your Tailscale network until you remove it there.",
+                vec![danger("Sign out", Then::TailForget), choice("Cancel", Then::Tail)],
+            ),
+            Then::TailForget => self.client.tail_set(false, true),
+            Then::TailAgain => {
+                self.client.tail_set(false, true);
+                self.run(Then::TailOn);
+            }
+            Then::TailTry(on) => {
+                let Some(host) = self.linked.as_ref().map(|c| c.host.clone()) else { return };
+                self.busy(if on { "Connecting through Tailscale" } else { "Back to the home network" }, "", Then::Nothing);
+                self.client.tail_try(host, on);
+            }
+            Then::TailSearch => {
+                self.busy("Looking for your PS5s on Tailscale", "", Then::Nothing);
+                self.client.tail_search(true);
+            }
+            Then::AskTail(host) => {
+                let now = self.home.iter().find(|c| c.host == host).map_or(String::new(), |c| c.tail.clone());
+                self.type_in(Ask::Tail(host), "This PS5's Tailscale address (100.x.x.x); empty: none", if now.is_empty() { "100.".into() } else { now }, 2, 15);
+            }
+            Then::Ps5Tail => {
+                let Some(host) = self.linked.as_ref().map(|c| c.host.clone()) else { return };
+                self.tail_wait = true;
+                self.busy(ASKING, "", Then::Nothing);
+                self.client.ps5_tail(host, TailOp::Status, true);
+            }
+            Then::Ps5TailOn | Then::Ps5TailOff => {
+                let Some(host) = self.linked.as_ref().map(|c| c.host.clone()) else { return };
+                let on = matches!(t, Then::Ps5TailOn);
+                self.tail_wait = true;
+                self.tail_asked = self.ms;
+                self.busy(if on { "Putting the PS5 on Tailscale" } else { "Taking the PS5 off Tailscale" }, "", Then::Nothing);
+                self.client.ps5_tail(host, if on { TailOp::Enable } else { TailOp::Disable }, true);
             }
             Then::TurnOnPlay(host, start) => {
                 self.busy("Turning on Remote Play", "", Then::Nothing);
@@ -1740,6 +2053,13 @@ impl App {
                 _ => {
                     self.question("The code has six digits", "Look at the PS5's screen for it.", vec![choice("Enter the code", Then::EnterCode), choice("Cancel", Then::GiveUp)]);
                 }
+            },
+            Ask::Tail(host) => match text.trim().trim_end_matches('.') {
+                "" | "100" => self.client.tail_typed(host, None),
+                t => match t.parse::<std::net::Ipv4Addr>() {
+                    Ok(ip) if ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64 => self.client.tail_typed(host, Some(ip)),
+                    _ => self.question("That is no Tailscale address", format!("“{t}” is not one: they start with 100 and look like 100.101.102.103. The PS5's own is shown in its Console tab under Tailscale, and in the list of your devices at Tailscale."), vec![choice("Type it again", Then::AskTail(host)), choice("Cancel", Then::Nothing)]),
+                },
             },
             Ask::Name(host) => {
                 let name: String = text.chars().filter(|c| !c.is_control()).take(NAME_MAX as usize).collect();

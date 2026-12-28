@@ -8,7 +8,7 @@ import glob, os, shutil, subprocess, sys
 
 HOME = os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo"))
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "11"
+VERSION = "13"
 
 def crates(name):
     found = [d for d in glob.glob(f"{HOME}/registry/src/*/{name}-[0-9]*") if os.path.isdir(d)]
@@ -108,10 +108,66 @@ for d in crates("mio"):
             ("            // Perform the poll.\n",
              "            #[cfg(any(ps5nx_loop, target_os = \"horizon\"))]\n"
              "            {\n"
+             "                // The Switch's sleep ends every socket, the waker's too: poll on its\n"
+             "                // replacement (waker/horizon.rs).\n"
+             "                if let Some(fd) = self.notify_waker.mend(false) {\n"
+             "                    fds.poll_fds[0].0.fd = fd;\n"
+             "                }\n"
              "                let cap = Duration::from_millis(100);\n"
              "                timeout = Some(timeout.map_or(cap, |t| t.min(cap)));\n"
              "            }\n"
              "            // Perform the poll.\n"),
+            # A poll the network service refuses (it does just after a sleep) is no reason to
+            # end the loop, which is what its caller would do: a moment later it works again.
+            ("            let num_events = poll(&mut fds.poll_fds, timeout)?;\n",
+             "            #[cfg(not(any(ps5nx_loop, target_os = \"horizon\")))]\n"
+             "            let num_events = poll(&mut fds.poll_fds, timeout)?;\n"
+             "            #[cfg(any(ps5nx_loop, target_os = \"horizon\"))]\n"
+             "            let num_events = match if crate::sys::unix::waker::refuse_now() {\n"
+             "                Err(io::Error::from(io::ErrorKind::Other))\n"
+             "            } else {\n"
+             "                poll(&mut fds.poll_fds, timeout)\n"
+             "            } {\n"
+             "                Ok(n) => {\n"
+             "                    crate::sys::unix::waker::IN_A_ROW.store(0, Ordering::Relaxed);\n"
+             "                    n\n"
+             "                }\n"
+             "                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),\n"
+             "                Err(_) => {\n"
+             "                    use crate::sys::unix::waker::{IN_A_ROW, REFUSED};\n"
+             "                    REFUSED.fetch_add(1, Ordering::Relaxed);\n"
+             "                    std::thread::sleep(Duration::from_millis(20));\n"
+             "                    // Ten in a row: it is the sockets (dead ones, after a sleep). Their\n"
+             "                    // owners are told so and let go of them; the waker gets a new one.\n"
+             "                    if IN_A_ROW.fetch_add(1, Ordering::Relaxed) >= 9 {\n"
+             "                        IN_A_ROW.store(0, Ordering::Relaxed);\n"
+             "                        if let Some(fd) = self.notify_waker.mend(true) {\n"
+             "                            fds.poll_fds[0].0.fd = fd;\n"
+             "                        }\n"
+             "                        for (fd, data) in fds.fd_data.iter() {\n"
+             "                            events.push(Event { token: data.token, events: libc::POLLERR | libc::POLLHUP });\n"
+             "                            closed_raw_fds.push(*fd);\n"
+             "                        }\n"
+             "                        if let Some(token) = self.pending_wake_token.lock().unwrap().take() {\n"
+             "                            events.push(Event { token, events: libc::POLLIN });\n"
+             "                        }\n"
+             "                        break;\n"
+             "                    }\n"
+             "                    0\n"
+             "                }\n"
+             "            };\n"),
+            # The poll says the waker's socket is dead: a new one, and the wake still counts.
+            ("            if notified {\n                self.notify_waker.ack_and_reset();",
+             "            #[cfg(any(ps5nx_loop, target_os = \"horizon\"))]\n"
+             "            let waker_events = if waker_events & (libc::POLLNVAL | libc::POLLERR | libc::POLLHUP) != 0 {\n"
+             "                if let Some(fd) = self.notify_waker.mend(true) {\n"
+             "                    fds.poll_fds[0].0.fd = fd;\n"
+             "                }\n"
+             "                libc::POLLIN\n"
+             "            } else {\n"
+             "                waker_events\n"
+             "            };\n"
+             "            if notified {\n                self.notify_waker.ack_and_reset();"),
             ("            if num_events == 0 {\n                return Ok(());",
              "            if num_events == 0 {\n"
              "                if let Some(token) = self.pending_wake_token.lock().unwrap().take() {\n"

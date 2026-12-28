@@ -135,6 +135,9 @@ pub struct Takion {
     pub data_given_up: u64,
     /// Sends and receives that failed for a reason that passes (an ICMP error, a full buffer).
     pub io_soft_errors: u64,
+    /// The same on the receiving side, and what the last of either was.
+    pub io_soft_recv: std::cell::Cell<u64>,
+    pub io_last_soft: std::cell::RefCell<Option<String>>,
     /// When the console last sent anything.
     pub last_rx: Instant,
     /// Test knob (`PS5UPLOAD_RP_DROP_OUT_DATA`): `N` loses the first copy of our DATA chunk
@@ -377,6 +380,8 @@ impl Takion {
             data_resent: 0,
             data_given_up: 0,
             io_soft_errors: 0,
+            io_soft_recv: Default::default(),
+            io_last_soft: Default::default(),
             last_rx: Instant::now(),
             drop_out_data: std::env::var("PS5UPLOAD_RP_DROP_OUT_DATA")
                 .ok()
@@ -419,8 +424,14 @@ impl Takion {
             {
                 Ok(None)
             }
-            // Gone by the next receive: the stream carries on.
-            Err(e) if soft_io_error(&e) => Ok(None),
+            // Gone by the next receive: the stream carries on. One that stays (the network is
+            // down) must not turn the wait into none at all.
+            Err(e) if soft_io_error(&e) => {
+                self.io_soft_recv.set(self.io_soft_recv.get() + 1);
+                *self.io_last_soft.borrow_mut() = Some(format!("receiving: {e}"));
+                std::thread::sleep(timeout.min(Duration::from_millis(5)));
+                Ok(None)
+            }
             Err(e) => Err(anyhow!("receiving from the console: {e}")),
         }
     }
@@ -529,6 +540,7 @@ impl Takion {
             Ok(_) => Ok(()),
             Err(e) if soft_io_error(&e) => {
                 self.io_soft_errors += 1;
+                *self.io_last_soft.borrow_mut() = Some(format!("sending: {e}"));
                 Ok(())
             }
             Err(e) => Err(anyhow!("sending to the console: {e}")),
@@ -1168,6 +1180,8 @@ mod tests {
             data_resent: 0,
             data_given_up: 0,
             io_soft_errors: 0,
+            io_soft_recv: Default::default(),
+            io_last_soft: Default::default(),
             last_rx: Instant::now(),
             drop_out_data: None,
             data_sent: 0,

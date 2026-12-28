@@ -1,6 +1,6 @@
 [package]
 name = "ps5nx-core"
-version = "0.3.4"
+version = "0.4.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "PS5Upload for the Nintendo Switch: client, app logic and drawing"
@@ -29,6 +29,12 @@ k256 = { version = "0.14", default-features = false, features = ["ecdh", "arithm
 # Updates: the same HTTPS as in ps5upload.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# The sign-in link as a picture to scan.
+qrcodegen = "1"
+
+# The tailnet core (C) is built by build.rs.
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 panic = "abort"
@@ -39,3 +45,7 @@ codegen-units = 4
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# `--cfg ps5nx_loop` (test/run.sh, test/sim.sh): the Switch's event loop on Linux.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(ps5nx_loop)'] }

@@ -57,7 +57,7 @@ ps5 off
 press DOWN 13
 shot 47-back
 press R 3
-press DOWN
+press DOWN 2
 press A
 wait 100
 press A
