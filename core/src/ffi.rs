@@ -133,7 +133,13 @@ pub extern "C" fn ps5nx_no_screen() {
 #[no_mangle]
 pub extern "C" fn ps5nx_update(down: u32, x: i32, y: i32, docked: i32, ms: u64) -> u32 {
     let touch = (x >= 0).then_some((x as f32, y as f32));
-    with(crate::app::QUIT, |a, _| a.update(Input { down, touch, docked: docked != 0, ms }))
+    with(crate::app::QUIT, |a, _| {
+        let f = a.update(Input { down, touch, docked: docked != 0, ms });
+        // The system's keyboard holds the loop for as long as it is open.
+        let alive = &a.client.inner.alive;
+        alive.screen.store(if f & crate::app::KEYBOARD != 0 { 0 } else { alive.now() }, std::sync::atomic::Ordering::Relaxed);
+        f
+    })
 }
 
 /// # Safety
@@ -171,8 +177,11 @@ pub unsafe extern "C" fn ps5nx_typed(text: *const c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn ps5nx_stop() {
-    if let Some((a, _)) = APP.take() {
-        a.close();
+/// 0: everything of the app's has ended. Else threads of its network side are still running,
+/// and the process has to be ended as a whole.
+pub extern "C" fn ps5nx_stop() -> i32 {
+    match APP.take() {
+        Some((a, _)) => i32::from(!a.close()),
+        None => 0,
     }
 }

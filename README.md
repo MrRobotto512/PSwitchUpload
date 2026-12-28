@@ -111,7 +111,10 @@ internet and being turned on from the network.
 | Black or broken picture | **Compatible picture** on the Play tab |
 | Stutter | A lower **Quality**, 30 frames per second, 5 GHz Wi-Fi, or a wired PS5 |
 | "Still finishing the last session" | Nothing: it tries again by itself |
+| Remote Play is off on the PS5 | **Remote Play** on the Play tab shows it and turns it on. "Not for this user" means the PS5 reports no permission for the signed-in user |
 | The PS5 refuses the Switch | **Pair again** on the Play tab |
+| A search takes too long | **B** stops it |
+| The app stopped answering | Lines that begin with `stall:` in the log say what it was waiting for |
 
 The log is `/switch/ps5upload/log.txt` on the SD card (`log-previous.txt` is the run before). It
 holds addresses and file names, but no keys, PINs or passcodes. The Remote Play keys are in

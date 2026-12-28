@@ -180,7 +180,7 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         rows.push((icons::CONSOLE, name, format!("{}, {how}", f.host), true));
     }
     let what = if app.scan.busy { "Looking for PS5s" } else { "Find a PS5 on the network" };
-    rows.push((icons::SEARCH, what.into(), String::new(), false));
+    rows.push((icons::SEARCH, what.into(), if app.scan.busy { "B stops it".into() } else { String::new() }, false));
     rows.push((icons::PLUS, "Enter a PS5's address".into(), String::new(), false));
     rows.push((icons::DOWN, "Check for updates".into(), format!("Version {}", crate::update::VERSION), false));
     let (x, w, h, gap) = (190.0, 900.0, 72.0, 10.0);
@@ -311,7 +311,7 @@ fn play(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     c.label(r.x + 82.0, r.mid_y() + 18.0, 18.0, 0xffffff, sub);
     hits.push((r, Hit::Item(0)));
     let rows = app.play_rows();
-    let h = 41.0;
+    let h = 38.0;
     let card = rect(r.x, r.bottom() + 12.0, r.w, h * rows.len() as f32 + 8.0);
     c.round(card, 14.0, t.surface);
     for (i, (name, about, value)) in rows.iter().enumerate() {
@@ -324,7 +324,7 @@ fn play(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         c.label_right(b.right() - 22.0, b.mid_y(), 20.0, t.accent, value);
         hits.push((b, Hit::Item(i + 1)));
     }
-    hints.push((key::A, if app.play_cur == 0 { "Start" } else if app.play_cur == rows.len() { "Choose" } else { "Change" }));
+    hints.push((key::A, if app.play_cur == 0 { "Start" } else if app.play_cur + 1 >= rows.len() { "Choose" } else { "Change" }));
 }
 
 fn when(secs: u64) -> String {

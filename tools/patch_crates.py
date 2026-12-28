@@ -8,7 +8,7 @@ import glob, os, shutil, subprocess, sys
 
 HOME = os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo"))
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "10"
+VERSION = "11"
 
 def crates(name):
     found = [d for d in glob.glob(f"{HOME}/registry/src/*/{name}-[0-9]*") if os.path.isdir(d)]
@@ -102,6 +102,16 @@ for d in crates("mio"):
         edit(d + "/src/sys/unix/selector/poll.rs", [
             ("if self.notify_waker.woken() {",
              "if self.notify_waker.woken() || self.pending_wake_token.lock().unwrap().is_some() {"),
+            # Never a long wait inside the system's network service: a wake-up that got lost, or
+            # could not be sent, costs a moment and not the whole network side. Coming back
+            # early with nothing is an ordinary thing for a poll to do.
+            ("            // Perform the poll.\n",
+             "            #[cfg(any(ps5nx_loop, target_os = \"horizon\"))]\n"
+             "            {\n"
+             "                let cap = Duration::from_millis(100);\n"
+             "                timeout = Some(timeout.map_or(cap, |t| t.min(cap)));\n"
+             "            }\n"
+             "            // Perform the poll.\n"),
             ("            if num_events == 0 {\n                return Ok(());",
              "            if num_events == 0 {\n"
              "                if let Some(token) = self.pending_wake_token.lock().unwrap().take() {\n"

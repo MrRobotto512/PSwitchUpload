@@ -38,7 +38,7 @@ void ps5nx_draw(void *to, uint32_t stride);
 int ps5nx_keyboard(ps5nx_keyboard_t *out);
 void ps5nx_typed(const char *text);
 void ps5nx_no_screen(void);
-void ps5nx_stop(void);
+int ps5nx_stop(void); // not 0: threads are left, end the process as a whole
 
 // C, for Rust.
 void ps5nx_random(void *buf, size_t len);

@@ -1,6 +1,6 @@
 //! The app without a Switch: reads a script, writes pictures. `sim <dir> <elf> <out> <font>...`
 //! Lines: `press A [n]`, `tap x y`, `hold x y`, `drag x y x2 y2`, `text words`, `notext`,
-//! `settle`, `wait ms`, `until text` (a dialog or a toast holding it), `code file`, `shown title` (that dialog is on the screen), `shot name`.
+//! `settle`, `wait ms`, `mark` and `within ms`, `free` (no dialog is open), `until text` (a dialog or a toast holding it), `code file`, `shown title` (that dialog is on the screen), `shot name`.
 #[cfg(not(target_os = "horizon"))]
 fn main() {
     use ps5nx_core::{app::*, client::*, gfx::*, play::Pad, portal::Scene, standin, view};
@@ -25,14 +25,23 @@ fn main() {
     // The dialog on the screen, which must be the one the app has open.
     let on_screen = std::cell::RefCell::new(None);
     let docked = std::cell::Cell::new(false);
+    let slowest = std::cell::RefCell::new((0u128, String::new()));
+    let now_at = std::cell::RefCell::new(String::new());
+    let mut mark = Instant::now();
     let step = |app: &mut App, cv: &mut Canvas, down: u32, touch: Option<(f32, f32)>| {
         if !app.in_game() {
             bench.kbps.store(app.saved_play.video(docked.get()).mbps * 1000, std::sync::atomic::Ordering::SeqCst);
         }
+        let began = Instant::now();
         let f = app.update(Input { down, touch, docked: docked.get(), ms: t0.elapsed().as_millis() as u64 + 1000 });
         if f & DRAW != 0 {
             view::draw(app, cv);
             *on_screen.borrow_mut() = app.dialog.as_ref().map(|d| d.title.clone());
+        }
+        // A screen that does not answer the buttons is a frozen Switch to its owner.
+        let took = began.elapsed().as_millis();
+        if took > slowest.borrow().0 {
+            *slowest.borrow_mut() = (took, now_at.borrow().clone());
         }
         std::thread::sleep(Duration::from_millis(8));
         f
@@ -42,7 +51,25 @@ fn main() {
     for line in std::io::stdin().lines().map(Result::unwrap) {
         let (op, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
         let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+        *now_at.borrow_mut() = line.clone();
         match op {
+            // The network side stops answering, as when the system's network service holds it.
+            "jam" => app.client.inner.later(|_, rt| (0..3).for_each(|_| drop(rt.spawn(async { std::thread::sleep(Duration::from_secs(40)) })))),
+            // `mark`, then `within 1500`: no more than so many ms went by since.
+            "mark" => mark = Instant::now(),
+            "within" => {
+                let took = mark.elapsed().as_millis();
+                eprintln!("{took} ms since the mark");
+                assert!(took <= n[0] as u128, "{line}: it took {took} ms");
+            }
+            // No dialog is open: the buttons are the person's again.
+            "free" => {
+                let end = Instant::now() + Duration::from_secs(n.first().map_or(25.0, |n| *n) as u64);
+                while app.dialog.is_some() {
+                    step(&mut app, &mut cv, 0, None);
+                    assert!(Instant::now() < end, "never free: {line}; showing: {:?}", app.dialog.as_ref().map(|d| (&d.title, &d.text)));
+                }
+            }
             "" | "#" => {}
             "press" => {
                 let k = keys.iter().find(|k| Some(k.0) == rest.split(' ').next()).expect("a key").1;
@@ -112,6 +139,10 @@ fn main() {
                     assert!(Instant::now() < end, "never came: {line}; showing: {:?}", app.dialog.as_ref().map(|d| (&d.title, &d.text)));
                 }
             }
+            // Remote Play's switches on the PS5: `rp 0 1` is off for all, `rp 1 0` off for its user.
+            "rp" => std::fs::write(std::env::var("PS5NX_RP").unwrap(), rest).unwrap(),
+            // A row of the Play tab with its value: `row Remote Play Off`.
+            "row" => assert!(app.play_rows().iter().any(|r| format!("{} {}", r.0, r.2) == rest), "{line}: {:?}", app.play_rows()),
             // The Switch goes into the dock, or out of it: `dock on`, `dock off`.
             "dock" => docked.set(rest == "on"),
             // What the PS5 was last asked to send: `asked 1920 hevc 20000 2`, the last for how many times.
@@ -156,7 +187,23 @@ fn main() {
     }
     eprintln!("quit asked: {quit}");
     assert!(bench.damaged.lock().unwrap().is_empty(), "{:?}", bench.damaged);
-    app.close();
+    let silent = app.client.inner.alive.worst_network.load(std::sync::atomic::Ordering::Relaxed);
+    let net_limit = std::env::var("PS5NX_SLOW_NET").map_or(1000, |v| v.parse().unwrap());
+    eprintln!("longest silence of the network side: {silent} ms");
+    // PS5NX_JAMMED: the script jammed the network side, which is then neither quick nor gone at the end.
+    let jammed = std::env::var_os("PS5NX_JAMMED").is_some();
+    assert!(jammed || silent <= net_limit, "the network side did not answer for {silent} ms");
+    let closing = Instant::now();
+    assert_eq!(app.close(), !jammed, "whether something of the network's was still running at the end");
+    let (took, at) = slowest.into_inner();
+    eprintln!("slowest screen update: {took} ms (at: {at}); closing took {} ms", closing.elapsed().as_millis());
+    let limit = std::env::var("PS5NX_SLOW").map_or(250, |v| v.parse().unwrap());
+    assert!(took <= limit, "the screen did not answer for {took} ms at: {at}");
+    assert!(closing.elapsed().as_millis() <= if jammed { 12000 } else { 3000 }, "closing took {} ms", closing.elapsed().as_millis());
+    if jammed {
+        // As on the Switch: the threads that are left end with the process.
+        std::process::exit(0);
+    }
 
     fn png(px: &[u32]) -> Vec<u8> {
         let crc = |d: &[u8]| {

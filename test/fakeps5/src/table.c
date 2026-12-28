@@ -31,16 +31,32 @@ static int run_storage(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     return text(cx, "total_bytes=900000000000\nfree_bytes=310000000000\nused_bytes=590000000000\nuser_total_bytes=848000000000\nuser_free_bytes=301000000000\n");
 }
 /* Remote Play's side of pairing: off at first, a fixed PIN (core/src/standin.rs takes it). */
-static int g_rp_on;
+static int g_rp_on, g_rp_user = 1;
+/* The tests change the switches from outside: a file with two digits, taken once. */
+static void rp_from_file(void) {
+    const char *p = getenv("FAKEPS5_RP");
+    FILE *f = p ? fopen(p, "r") : NULL;
+    int a, b;
+    if (!f) return;
+    if (fscanf(f, "%d %d", &a, &b) == 2) { g_rp_on = a; g_rp_user = b; }
+    fclose(f);
+    remove(p);
+}
 static int run_rp_ready(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     char s[600];
     (void)q; (void)n;
-    snprintf(s, sizeof s, "{\"fw_magic\":157286404,\"has_per_user\":0,\"foreground_uid\":268435456,\"account_uid\":268435456,"
+    rp_from_file();
+    snprintf(s, sizeof s, "{\"fw_magic\":325058567,\"has_per_user\":1,\"foreground_uid\":268435456,\"account_uid\":268435456,"
              "\"account_via\":\"foreground\",\"account_id_b64\":\"iHdmVUQzIhE=\",\"account_id_raw\":1234605616436508552,"
-             "\"account_type\":\"np\",\"service_enabled\":%d,\"user_enabled\":%d,\"symbols_ok\":1,\"registry_err\":0}", g_rp_on, g_rp_on);
+             "\"account_type\":\"np\",\"service_enabled\":%d,\"user_enabled\":%d,\"symbols_ok\":1,\"registry_err\":0}", g_rp_on, g_rp_user);
     return text(cx, s);
 }
-static int run_rp_enable(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { g_rp_on = 1; return run_rp_ready(q, n, cx); }
+static int run_rp_enable(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    rp_from_file();
+    /* The request names the scope: "service" or "user". */
+    if (memmem(q, n, "user", 4)) g_rp_user = 1; else g_rp_on = 1;
+    return run_rp_ready(q, n, cx);
+}
 static int run_rp_request(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     (void)q; (void)n;
     return text(cx, "{\"ok\":true,\"snapshot\":{\"pin\":\"12345678\",\"account_id\":\"iHdmVUQzIhE=\"}}");

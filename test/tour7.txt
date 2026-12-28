@@ -1,0 +1,65 @@
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 300
+row Remote Play Off
+press UP 2
+shot 90-row-off
+press A
+until Turn on Remote Play
+shot 91-ask
+press A
+until Remote Play is on
+wait 50
+row Remote Play On
+shot 92-turned-on
+press A
+until says it is on
+shot 93-already-on
+press A
+rp 1 0
+press A
+until Allow the PS5
+shot 94-not-this-user
+press DOWN
+press A
+row Remote Play Not for this user
+press A
+until Allow the PS5
+press A
+until Remote Play is on
+row Remote Play On
+press DOWN 2
+press A
+game on
+wait 1300
+pad PLUS MINUS
+wait 150
+pad
+rp 0 1
+press UP
+press B
+game off
+settle
+wait 400
+row Remote Play Off
+press A
+until Turn on Remote Play
+shot 95-at-start
+press A
+game on
+wait 1300
+row Remote Play On
+pad PLUS MINUS
+wait 150
+pad
+press UP
+press B
+game off
+settle

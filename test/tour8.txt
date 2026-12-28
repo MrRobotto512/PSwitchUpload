@@ -1,0 +1,50 @@
+# A PS5 that is gone: nothing may hold the buttons.
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press DOWN 4
+press A
+press DOWN 5
+press A
+press LEFT
+press UP 5
+press LEFT
+press UP 4
+press A
+until Turn on Remote Play
+press A
+game on
+wait 600
+pad PLUS MINUS
+wait 150
+pad
+press DOWN 5
+press B
+game off
+settle
+ps5 off
+# Remote Play with no PS5 there: stopped at once.
+mark
+press A
+until Starting Remote Play
+wait 1500
+shot 95-asking-nobody
+mark
+press B
+free 60
+within 300
+shot 96-stopped
+# The same, left to itself: it says so in the end.
+mark
+press A
+until does not answer
+within 70000
+press A
+free

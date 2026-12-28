@@ -1,0 +1,22 @@
+# Needs a network where the other addresses do not exist, and PS5NX_IP set to this machine's address on it.
+# The network side is stuck (PS5NX_JAMMED=1): the buttons still answer, and the app still closes.
+wait 300
+jam
+wait 2500
+# A search is its own: it still ends.
+press A
+settle
+until No PS5 answered
+# Connecting gets no answer, and is given up at once.
+press DOWN
+press A
+text 10.99.0.5
+until Connecting
+wait 1500
+mark
+press B
+free
+within 300
+press DOWN
+press UP 2
+wait 500

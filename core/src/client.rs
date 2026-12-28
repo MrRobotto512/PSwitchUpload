@@ -1,7 +1,7 @@
 //! One PS5 at a time: connecting, pairing, and its files. Everything here runs on the async
 //! runtime and answers with an [`Event`]; the drawing thread never waits.
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -74,6 +74,40 @@ pub struct Hardware {
     pub cpu_use: Option<i32>,
 }
 
+/// Remote Play in the PS5's own settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    On,
+    Off,
+    /// On, but not for the PS5's user (firmware 10.00 and later).
+    NotForUser,
+}
+
+impl Switch {
+    fn of(r: &crate::remoteplay::RemotePlayReadiness) -> Result<Self, String> {
+        if !r.registry_ok() {
+            return Err(format!("The PS5's settings could not be read (error {}).", r.registry_err));
+        }
+        crate::sys::log(&format!("Remote Play on the PS5: firmware {:08x}, on {}, has users' permissions {}, user's {}, slot {} ({})", r.fw_magic, r.service_enabled, r.has_per_user, r.user_enabled, r.user_slot, r.account_via));
+        Ok(match crate::rp_regist::RemotePlayOff::of(r) {
+            None => Switch::On,
+            Some(off) if off.service_off => Switch::Off,
+            Some(_) => Switch::NotForUser,
+        })
+    }
+}
+
+/// Why the app looks at the switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// To show it.
+    Show,
+    /// The person chose it in the settings.
+    Asked,
+    /// Remote Play did not start.
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     Linked { host: String, name: String, about: String },
@@ -107,8 +141,13 @@ pub enum Event {
     Paired(crate::play::Keys),
     /// Remote Play is switched off on the console: for everyone, or only for its user.
     PlayOff { host: String, everyone: bool },
+    /// Whether Remote Play is on in the PS5's settings, and why the app wanted to know.
+    PlaySwitch { host: String, why: Why, state: Result<Switch, String> },
+    /// It was asked to switch it on; `start`: to play right after.
+    PlayTurnedOn { host: String, start: bool, done: Result<(), String> },
     PairFailed(String),
-    Play(crate::play::PlayEvent),
+    /// Which start it belongs to, and what happened.
+    Play(u64, crate::play::PlayEvent),
     Release(Result<crate::update::Release, String>),
     /// Bytes of the new version downloaded, and `None` once it is being installed.
     UpdateProgress(Option<u64>),
@@ -163,6 +202,60 @@ pub struct Inner {
     pending: tokio::sync::Mutex<Option<(String, Session)>>,
     pub launching: AtomicBool,
     pub op_cancel: AtomicBool,
+    pub alive: Alive,
+    /// Work for the network side, handed over without waiting: see [`Inner::later`].
+    relay: Sender<Option<Job>>,
+    /// The search that is running stops when this is set.
+    finding: Mutex<Arc<AtomicBool>>,
+    threads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+type Job = Box<dyn FnOnce(&Arc<Inner>, &tokio::runtime::Handle) + Send>;
+
+/// Who answered last, and when: the screen's loop and the network's. A watcher that uses no
+/// network writes into the log when one of them stops, which is all there is to go by on a Switch
+/// that froze.
+#[derive(Default)]
+pub struct Alive {
+    began: std::sync::OnceLock<std::time::Instant>,
+    /// Milliseconds since the start; 0: not to be watched now (the keyboard, the game).
+    pub screen: AtomicU64,
+    pub network: AtomicU64,
+    /// The longest silence of each so far.
+    pub worst_screen: AtomicU64,
+    pub worst_network: AtomicU64,
+    /// What was started last.
+    pub doing: Mutex<String>,
+    over: AtomicBool,
+}
+
+impl Alive {
+    pub fn now(&self) -> u64 {
+        self.began.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+    pub fn did(&self, what: &str) {
+        *self.doing.lock().unwrap() = what.to_string();
+    }
+    fn watch(i: Arc<Inner>) {
+        const SILENT: u64 = 1500;
+        let mut told = [false; 2];
+        while !i.alive.over.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(250));
+            let now = i.alive.now();
+            for (n, (at, worst, who)) in [(&i.alive.screen, &i.alive.worst_screen, "screen"), (&i.alive.network, &i.alive.worst_network, "network side")].into_iter().enumerate() {
+                let at = at.load(Ordering::Relaxed);
+                let gap = if at == 0 { 0 } else { now.saturating_sub(at) };
+                worst.fetch_max(gap, Ordering::Relaxed);
+                if gap >= SILENT && !told[n] {
+                    told[n] = true;
+                    crate::sys::log(&format!("stall: the {who} has not answered for {gap} ms; last started: {}", i.alive.doing.lock().unwrap()));
+                } else if gap < SILENT && told[n] {
+                    told[n] = false;
+                    crate::sys::log(&format!("stall: the {who} answers again; the longest silence was {} ms", worst.load(Ordering::Relaxed)));
+                }
+            }
+        }
+    }
 }
 
 pub struct Client {
@@ -187,6 +280,24 @@ pub fn kv<'a>(body: &'a str, key: &str) -> Option<&'a str> {
 impl Inner {
     pub fn send(&self, e: Event) {
         let _ = self.tx.send(e);
+    }
+
+    /// Runs `f` on the relay's thread, soon. The screen's thread starts all network work this
+    /// way: starting it there would be a call into the system's network service (the one that
+    /// wakes the network side), and when that service is not answering, the buttons would not
+    /// answer either.
+    pub fn later(&self, f: impl FnOnce(&Arc<Inner>, &tokio::runtime::Handle) + Send + 'static) {
+        let _ = self.relay.send(Some(Box::new(f)));
+    }
+
+    fn relay(i: Arc<Inner>, rt: tokio::runtime::Handle, jobs: Receiver<Option<Job>>) {
+        while let Ok(Some(job)) = jobs.recv() {
+            let t = std::time::Instant::now();
+            job(&i, &rt);
+            if t.elapsed() > Duration::from_millis(300) {
+                crate::sys::log(&format!("stall: handing work to the network side took {} ms; last started: {}", t.elapsed().as_millis(), i.alive.doing.lock().unwrap()));
+            }
+        }
     }
 
     pub fn addr(&self, host: &str) -> String {
@@ -237,7 +348,7 @@ impl Inner {
         *self.session.lock().await = Some(Arc::new(s));
         self.save_console(c.clone());
         self.send(Event::Linked { host: c.host, name: c.name, about });
-        self.queue.wake();
+        self.queue.ring();
     }
 
     async fn open(&self, c: &Console) -> Opened {
@@ -446,10 +557,20 @@ impl Client {
         let peers = PeerStore::load_or_unreadable(&cfg.dir.join("peers"))
             .with_launch_tokens(ava1::launch::LaunchTokens::at(&cfg.dir.join("launch_tokens")));
         let (tx, rx) = channel();
+        let (relay, jobs) = channel();
+        // How many of the network side's threads are running: closing has to know whether all ended.
+        let threads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (up, down) = (threads.clone(), threads.clone());
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(3)
             .max_blocking_threads(32)
             .thread_stack_size(1 << 20)
+            .on_thread_start(move || {
+                up.fetch_add(1, Ordering::SeqCst);
+            })
+            .on_thread_stop(move || {
+                down.fetch_sub(1, Ordering::SeqCst);
+            })
             .enable_all()
             .build()?;
         let inner = Arc::new(Inner {
@@ -463,14 +584,31 @@ impl Client {
             pending: Default::default(),
             launching: AtomicBool::new(false),
             op_cancel: AtomicBool::new(false),
+            alive: Alive::default(),
+            relay,
+            finding: Default::default(),
+            threads,
         });
+        let ring = inner.clone();
+        inner.queue.ring_through(move || ring.later(|i, _| i.queue.ring()));
+        let (related, handle) = (inner.clone(), rt.handle().clone());
+        std::thread::Builder::new().name("relay".into()).stack_size(256 << 10).spawn(move || Inner::relay(related, handle, jobs))?;
         rt.spawn(crate::transfer::run(inner.clone()));
         rt.spawn(watch(inner.clone()));
+        let beat = inner.clone();
+        rt.spawn(async move {
+            loop {
+                beat.alive.network.store(beat.alive.now(), Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        let watched = inner.clone();
+        let _ = std::thread::Builder::new().name("alive".into()).stack_size(64 << 10).spawn(move || Alive::watch(watched));
         Ok((Client { rt, inner }, rx))
     }
 
-    fn go<F: std::future::Future<Output = ()> + Send + 'static>(&self, f: impl FnOnce(Arc<Inner>) -> F) {
-        self.rt.spawn(f(self.inner.clone()));
+    fn go<F: std::future::Future<Output = ()> + Send + 'static>(&self, f: impl FnOnce(Arc<Inner>) -> F + Send + 'static) {
+        self.inner.later(move |i, rt| drop(rt.spawn(f(i.clone()))));
     }
 
     pub fn connect(&self, c: Console) {
@@ -483,7 +621,7 @@ impl Client {
 
     /// The six digits the console shows.
     pub fn pair(&self, code: u32) {
-        self.go(|i| async move {
+        self.go(move |i| async move {
             let Some((host, mut s)) = i.pending.lock().await.take() else {
                 return i.send(Event::CodeWrong("The code ran out. Connect again for a new one.".into()));
             };
@@ -545,8 +683,25 @@ impl Client {
         });
     }
 
+    /// Looks for PS5s on a thread of its own; the last search, if one is still running, stops.
     pub fn find(&self) {
-        self.go(|i| async move { i.send(Event::Found(crate::discover::find(i.cfg.helper_port).await)) });
+        let stop = Arc::new(AtomicBool::new(false));
+        std::mem::replace(&mut *self.inner.finding.lock().unwrap(), stop.clone()).store(true, Ordering::Relaxed);
+        let i = self.inner.clone();
+        let made = std::thread::Builder::new().name("search".into()).stack_size(256 << 10).spawn(move || {
+            let found = crate::discover::find(i.cfg.helper_port, &stop);
+            if !stop.load(Ordering::Relaxed) {
+                i.send(Event::Found(found));
+            }
+        });
+        if let Err(e) = made {
+            crate::sys::log(&format!("search: no thread for it ({e})"));
+            self.inner.send(Event::Found(Vec::new()));
+        }
+    }
+
+    pub fn stop_finding(&self) {
+        self.inner.finding.lock().unwrap().store(true, Ordering::Relaxed);
     }
 
     /// Asks GitHub for the newest release. A stopped question is not answered.
@@ -598,6 +753,42 @@ impl Client {
                     None => Event::PairFailed(crate::play::sentence(&format!("{e:#}"))),
                 },
             });
+        });
+    }
+
+    /// Reads whether Remote Play is on, through the helper. Changes nothing.
+    pub fn play_switch(&self, host: String, why: Why) {
+        let (rt, i) = (self.rt.handle().clone(), self.inner.clone());
+        self.rt.spawn_blocking(move || {
+            let r = crate::mgmt::through(rt, i.clone(), || crate::remoteplay::remoteplay_readiness(&i.addr(&host)));
+            let state = r.map_err(|e| crate::play::sentence(&format!("{e:#}"))).and_then(|r| Switch::of(&r));
+            i.send(Event::PlaySwitch { host, why, state });
+        });
+    }
+
+    /// Switches Remote Play on in the PS5's settings, for the system and for its user.
+    pub fn turn_on_play(&self, host: String, start: bool) {
+        let (rt, i) = (self.rt.handle().clone(), self.inner.clone());
+        self.rt.spawn_blocking(move || {
+            use crate::remoteplay::{remoteplay_enable, remoteplay_readiness};
+            let r = crate::mgmt::through(rt, i.clone(), || {
+                let addr = i.addr(&host);
+                let mut now = remoteplay_readiness(&addr)?;
+                if !now.service_on() {
+                    now = remoteplay_enable(&addr, "service")?;
+                }
+                if now.needs_per_user() && !now.user_on() {
+                    now = remoteplay_enable(&addr, "user")?;
+                }
+                anyhow::Ok(now)
+            });
+            // The console is read again after each change: this is its own answer.
+            let done = r.map_err(|e| crate::play::sentence(&format!("{e:#}"))).and_then(|r| Switch::of(&r)).and_then(|s| match s {
+                Switch::On => Ok(()),
+                Switch::Off => Err("The PS5 left it off. Turn it on there: Settings, System, Remote Play.".into()),
+                Switch::NotForUser => Err("The PS5 still reports no permission for its user. Look there under Settings, System, Remote Play. If Remote Play starts anyway, ignore this.".into()),
+            });
+            i.send(Event::PlayTurnedOn { host, start, done });
         });
     }
 
@@ -689,7 +880,7 @@ impl Client {
 
     /// Whether any of `paths` is there already.
     pub fn exists(&self, tag: u64, remote: bool, paths: Vec<String>) {
-        self.go(|i| async move {
+        self.go(move |i| async move {
             let mut found = false;
             for p in paths {
                 found |= if remote { i.stat(&p).await.is_ok_and(|s| s.is_some()) } else { std::path::Path::new(&p).exists() };
@@ -699,25 +890,51 @@ impl Client {
     }
 
     pub fn remove(&self, t: &Arc<crate::transfer::Transfer>) {
-        self.inner.queue.remove(t, &self.inner, self.rt.handle());
+        let t = t.clone();
+        self.inner.later(move |i, rt| i.queue.remove(&t, i, rt));
     }
 
-    /// Lets running work write its last records; used when the app closes.
-    pub fn close(self) {
-        self.inner.queue.pause_all();
-        let i = self.inner.clone();
-        self.rt.block_on(async move {
-            for _ in 0..40 {
-                if !i.queue.running() {
+    /// Lets running work write its last records; used when the app closes. `false`: the network
+    /// side did not stop in time, and some of its threads are still there.
+    pub fn close(self) -> bool {
+        let Client { rt, inner } = self;
+        inner.alive.did("closing the app");
+        inner.alive.screen.store(0, Ordering::Relaxed);
+        inner.queue.pause_all();
+        inner.finding.lock().unwrap().store(true, Ordering::Relaxed);
+        let _ = inner.relay.send(None);
+        // On a thread of its own, and waited for only so long: a network that does not answer
+        // must not keep the Switch from closing the app.
+        let (done, wait) = channel();
+        let i = inner.clone();
+        let closer = std::thread::Builder::new().name("closing".into()).stack_size(256 << 10).spawn(move || {
+            rt.block_on(async {
+                for _ in 0..40 {
+                    if !i.queue.running() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let _ = tokio::time::timeout(Duration::from_secs(1), async { *i.session.lock().await = None }).await;
+            });
+            // Every thread must be gone before the homebrew loader takes the memory back; the
+            // longest wait is a connection attempt that is running out its time.
+            rt.shutdown_timeout(Duration::from_secs(6));
+            // That returns when the time is up, too: whether they are gone is counted.
+            for _ in 0..100 {
+                if i.threads.load(Ordering::SeqCst) == 0 {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                std::thread::sleep(Duration::from_millis(5));
             }
-            *i.session.lock().await = None;
+            let _ = done.send(i.threads.load(Ordering::SeqCst) == 0);
         });
-        // Every thread must be gone before the homebrew loader takes the memory back; the longest
-        // wait is a connection attempt that is running out its time.
-        self.rt.shutdown_timeout(Duration::from_secs(12));
+        let clean = closer.is_ok() && wait.recv_timeout(Duration::from_secs(10)) == Ok(true);
+        inner.alive.over.store(true, Ordering::Relaxed);
+        if !clean {
+            crate::sys::log("closing: the network side did not stop in time");
+        }
+        clean
     }
 }
 

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
-use crate::client::{join, Client, Console, Entry, Event, Hardware, Volume};
+use crate::client::{join, Client, Console, Entry, Event, Hardware, Switch, Volume, Why};
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
@@ -30,6 +30,10 @@ pub mod key {
     pub const PLUS: u32 = 0x1000;
     pub const MINUS: u32 = 0x2000;
 }
+
+/// Titles of dialogs that an answer from the PS5 may replace.
+const ASKING: &str = "Asking the PS5";
+const ENDED: &str = "Remote Play ended";
 
 /// What the C side gives each frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -106,6 +110,8 @@ pub enum Then {
     Stats,
     /// Remote Play once more, with the settings for where the Switch is now.
     Reconnect,
+    /// Switches it on in the PS5's settings, and starts when that was the reason.
+    TurnOnPlay(String, bool),
     StopPlay,
     CheckUpdate,
     Update(Release),
@@ -246,6 +252,8 @@ struct Press {
 
 pub struct App {
     pub client: Client,
+    /// Counts the starts of Remote Play.
+    play_no: u64,
     rx: Receiver<Event>,
     pub light: bool,
     pub ms: u64,
@@ -286,6 +294,8 @@ pub struct App {
     docked_at: u64,
     /// Whose settings the Play tab shows.
     pub play_docked: bool,
+    /// Remote Play in the settings of the PS5 the app is connected to, once known.
+    pub play_switch: Option<Switch>,
     overlaid: bool,
     /// Asking for or fetching a new version, with the way to stop it.
     updating: Option<Arc<AtomicBool>>,
@@ -317,6 +327,7 @@ impl App {
             hardware: None,
             sensors_failed: false,
             asked_hw: 0,
+            play_no: 0,
             home,
             home_cur: 0,
             scan: Scan { found: Vec::new(), busy: false, ran: false },
@@ -340,6 +351,7 @@ impl App {
             docked: false,
             docked_at: 0,
             play_docked: false,
+            play_switch: None,
             overlaid: false,
             updating: None,
             installing: false,
@@ -441,9 +453,11 @@ impl App {
         !loading && !self.scan.busy && self.check.is_none() && !self.dialog.as_ref().is_some_and(|d| d.spin)
     }
 
-    pub fn close(mut self) {
-        self.playing = None;
-        self.client.close();
+    /// `false`: something of the network's is still running, and the app must not be left the
+    /// gentle way.
+    pub fn close(mut self) -> bool {
+        let played = self.playing.take().is_none_or(|mut p| p.play.end());
+        self.client.close() && played && crate::play::all_ended(std::time::Duration::from_secs(2))
     }
 
     /// The game is on the screen.
@@ -542,6 +556,7 @@ impl App {
 
     fn busy(&mut self, title: &str, text: &str, back: Then) {
         let choices = if matches!(back, Then::Nothing) { Vec::new() } else { vec![choice("Cancel", back.clone())] };
+        self.client.inner.alive.did(title);
         self.dialog = Some(Dialog { title: title.into(), text: text.into(), choices, cur: 0, menu: false, spin: true, back });
     }
 
@@ -558,6 +573,22 @@ impl App {
 
     fn tell(&mut self, title: &str, text: impl Into<String>) {
         self.question(title, text, vec![choice("OK", Then::Nothing)]);
+    }
+
+    fn look_at_switch(&self, why: Why) {
+        if let Some(c) = &self.linked {
+            self.client.play_switch(c.host.clone(), why);
+        }
+    }
+
+    /// It is a setting of the PS5, so only when the person says so.
+    fn ask_turn_on(&mut self, yes: Then) {
+        let (title, text, yes) = if self.play_switch == Some(Switch::NotForUser) {
+            ("Allow the PS5's user?", "Remote Play itself is on. The PS5 also has a permission for each user, and it reports none for the one who is signed in. PS5Upload can give it.", choice("Allow", yes))
+        } else {
+            ("Turn on Remote Play?", "Remote Play is switched off in the PS5's settings. PS5Upload can switch it on there.", choice("Turn it on", yes))
+        };
+        self.question(title, text, vec![yes, choice("Cancel", Then::Nothing)]);
     }
 
     // ---- what the client reports
@@ -581,6 +612,8 @@ impl App {
                 self.sensors_failed = false;
                 self.asked_hw = 0;
                 self.client.volumes();
+                self.play_switch = None;
+                self.look_at_switch(Why::Show);
                 let left = self.transfers().iter().filter(|t| t.state() == State::Paused && t.job().host == host).count();
                 match left {
                     0 => {}
@@ -644,16 +677,55 @@ impl App {
             Event::NeedCode { .. } | Event::Unknown { .. } | Event::LinkFailed { .. } | Event::Launch(_) => {}
             Event::Paired(k) => {
                 let host = k.host.clone();
+                self.play_switch = Some(Switch::On);
                 self.saved_play.put(k);
                 self.save_play();
                 self.run(Then::Play(host));
             }
             Event::PlayOff { host, everyone } => {
-                let text = if everyone { "Remote Play is switched off in the PS5's settings. PS5Upload can switch it on there." } else { "The PS5's user is not allowed to use Remote Play. PS5Upload can allow it in the PS5's settings." };
-                self.question("Turn on Remote Play?", text, vec![choice("Turn it on", Then::PairPlay(host, true)), choice("Cancel", Then::Nothing)]);
+                self.play_switch = Some(if everyone { Switch::Off } else { Switch::NotForUser });
+                self.ask_turn_on(Then::PairPlay(host, true));
+            }
+            Event::PlaySwitch { host, why, state } => {
+                if self.linked.as_ref().is_none_or(|c| c.host != host) {
+                    return;
+                }
+                self.play_switch = state.as_ref().ok().copied();
+                let showing = |t: &str| self.dialog.as_ref().is_some_and(|d| d.title == t);
+                match (why, state) {
+                    (Why::Asked, _) if !showing(ASKING) => {}
+                    (Why::Asked, Err(t)) => self.tell("Could not ask the PS5", t),
+                    (Why::Asked, Ok(Switch::On)) => self.tell("Remote Play is on", "The PS5 says it is on, also for its user. If the PS5 still refuses this Switch, choose Pair again."),
+                    (Why::Asked, Ok(_)) => self.ask_turn_on(Then::TurnOnPlay(host, false)),
+                    // The reason why nothing started.
+                    (Why::Failed, Ok(Switch::Off | Switch::NotForUser)) if showing(ENDED) => self.ask_turn_on(Then::TurnOnPlay(host, true)),
+                    _ => {}
+                }
+            }
+            Event::PlayTurnedOn { host, start, done } => {
+                if self.linked.as_ref().is_none_or(|c| c.host != host) {
+                    return;
+                }
+                self.dialog = None;
+                match done {
+                    Err(t) => {
+                        self.look_at_switch(Why::Show);
+                        self.tell("Remote Play is not on", t);
+                    }
+                    Ok(()) => {
+                        self.play_switch = Some(Switch::On);
+                        if start {
+                            self.run(Then::Play(host));
+                        } else {
+                            self.say("Remote Play is on.", false);
+                        }
+                    }
+                }
             }
             Event::PairFailed(t) => self.tell("Remote Play did not pair", t),
-            Event::Play(e) => self.played(e),
+            // One that was given up may still report: it is not the one on the screen.
+            Event::Play(no, e) if no == self.play_no => self.played(e),
+            Event::Play(..) => {}
             Event::Release(r) => self.released(r),
             Event::UpdateProgress(n) => {
                 if let (Some(d), Some(r), true) = (&mut self.dialog, &self.new_version, self.updating.is_some()) {
@@ -685,6 +757,8 @@ impl App {
                 self.up = true;
                 self.refresh(1);
             }
+            // A search that was stopped has nothing to say.
+            Event::Found(_) if !self.scan.busy => {}
             Event::Found(v) => {
                 for f in &v {
                     if let Some(from) = self.saved_play.moved(&f.mac, &f.host) {
@@ -856,6 +930,9 @@ impl App {
 
     fn show(&mut self, t: Tab) {
         self.tab = t;
+        if t == Tab::Play {
+            self.look_at_switch(Why::Show);
+        }
         if t == Tab::Console {
             self.asked_hw = 0;
             self.client.volumes();
@@ -909,11 +986,16 @@ impl App {
                     if !self.scan.busy {
                         self.scan = Scan { found: Vec::new(), busy: true, ran: false };
                         self.home_cur = saved;
+                        self.client.inner.alive.did("Looking for PS5s");
                         self.client.find();
                     }
                 } else {
                     self.run(Then::AskAddress);
                 }
+            }
+            key::B if self.scan.busy => {
+                self.client.stop_finding();
+                self.scan.busy = false;
             }
             key::X => {
                 if let Some(c) = self.home.get(self.home_cur).cloned() {
@@ -940,7 +1022,7 @@ impl App {
     }
 
     /// The settings: name, what it is for, and what it is now.
-    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 11] {
+    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 12] {
         let s = &self.saved_play.settings;
         let v = self.saved_play.video(self.play_docked);
         let on = |v: bool| if v { "On" } else { "Off" }.to_string();
@@ -955,6 +1037,12 @@ impl App {
             ("Motion", "Aim by tilting, in games that can", on(s.motion)),
             ("Statistics", "Speed and losses in a corner of the game", on(s.stats)),
             ("Compatible picture", "For a black or broken picture; a little slower", on(s.compatible)),
+            ("Remote Play", "The switch in the PS5's own settings. Turn it on from here", match self.play_switch {
+                Some(Switch::On) => "On",
+                Some(Switch::Off) => "Off",
+                Some(Switch::NotForUser) => "Not for this user",
+                None => "",
+            }.into()),
             ("Pair again", "When the PS5 refuses this Switch", String::new()),
         ]
     }
@@ -965,6 +1053,10 @@ impl App {
             key::UP => self.play_cur = (self.play_cur + n - 1) % n,
             key::DOWN => self.play_cur = (self.play_cur + 1) % n,
             key::A if self.play_cur == 0 => self.run(Then::Play(self.saved().host)),
+            key::A if self.play_cur == n - 2 => {
+                self.busy(ASKING, "", Then::Nothing);
+                self.look_at_switch(Why::Asked);
+            }
             key::A if self.play_cur == n - 1 => self.run(Then::PairPlay(self.saved().host, false)),
             key::A | key::RIGHT => self.set_play(true),
             key::LEFT => self.set_play(false),
@@ -1070,6 +1162,8 @@ impl App {
         let was = self.playing.take();
         self.dialog = None;
         self.dirty = true;
+        let failed = why.is_some() && was.as_ref().is_some_and(|p| !p.picture && self.linked.as_ref().is_some_and(|c| c.host == p.host));
+        self.look_at_switch(if failed { Why::Failed } else { Why::Show });
         if let (Some(p), None) = (was.filter(|p| p.again), &why) {
             let host = p.host.clone();
             // Ends its threads: the decoder is free for the next one.
@@ -1077,7 +1171,7 @@ impl App {
             return self.run(Then::Play(host));
         }
         if let Some(t) = why {
-            self.tell("Remote Play ended", t);
+            self.tell(ENDED, t);
         }
     }
 
@@ -1445,16 +1539,28 @@ impl App {
                     return;
                 }
                 let Some(k) = self.saved_play.keys(&host).cloned() else { return self.run(Then::PairPlay(host, false)) };
+                // Known to be off: asked at once, not after the PS5 has refused. The permission
+                // of the PS5's user does not stop a start: the helper also says "no" when the PS5
+                // does not tell it.
+                if self.play_switch == Some(Switch::Off) && self.linked.as_ref().is_some_and(|c| c.host == host) {
+                    return self.ask_turn_on(Then::TurnOnPlay(host, true));
+                }
                 self.busy("Starting Remote Play", "", Then::StopPlay);
                 let name = self.home.iter().find(|c| c.host == host).map_or("", |c| &c.name);
                 let name = named(name).to_string();
                 let tx = self.client.inner.tx.clone();
                 let set = self.saved_play.now(self.docked);
                 let video = set.video.clone();
-                match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(e)))) {
+                self.play_no += 1;
+                let no = self.play_no;
+                match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(no, e)))) {
                     Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, pictures: 0, shut: None, ended: None }),
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
+            }
+            Then::TurnOnPlay(host, start) => {
+                self.busy("Turning on Remote Play", "", Then::Nothing);
+                self.client.turn_on_play(host, start);
             }
             Then::PairPlay(host, turn_on) => {
                 if self.linked.is_none() {
@@ -1485,7 +1591,14 @@ impl App {
                 if let Some(p) = &mut self.playing {
                     p.play.stop();
                     p.again = false;
-                    p.shut = p.picture.then_some(0.0);
+                    if !p.picture {
+                        // Still asking the PS5, which may never answer: not waited for. It ends
+                        // by itself, and what it still reports is no longer listened to.
+                        p.play.leave();
+                        self.play_no += 1;
+                        return self.over(None);
+                    }
+                    p.shut = Some(0.0);
                     self.busy("Stopping Remote Play", "", Then::Nothing);
                 }
             }

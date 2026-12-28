@@ -497,7 +497,11 @@ impl Play {
             failed: Mutex::default(),
         });
         let (s, host) = (shared.clone(), keys.host.clone());
-        let thread = spawn("rp-stream", move || run(&s, &host, &creds)).map_err(|e| format!("The Switch could not start another thread ({e})."))?;
+        let counted = Counted::new();
+        let thread = spawn("rp-stream", move || {
+            let _counted = counted;
+            run(&s, &host, &creds)
+        }).map_err(|e| format!("The Switch could not start another thread ({e})."))?;
         Ok(Play { shared, thread: Some(thread) })
     }
 
@@ -524,12 +528,59 @@ impl Play {
     }
 }
 
+/// How many of Remote Play's own threads are running, the ones given up included.
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Counted;
+impl Counted {
+    fn new() -> Self {
+        RUNNING.fetch_add(1, Relaxed);
+        Counted
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Whether every thread of Remote Play has ended, waiting up to `wait` for it.
+pub fn all_ended(wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while RUNNING.load(Relaxed) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    RUNNING.load(Relaxed) == 0
+}
+
+impl Play {
+    /// Stops it without waiting for its thread, which ends by itself.
+    pub fn leave(&mut self) {
+        self.stop();
+        self.thread = None;
+    }
+
+    /// Stops it and waits for its threads, but not for long: one that is in the middle of
+    /// asking a PS5 that does not answer ends by itself later. `false`: it is still there.
+    pub fn end(&mut self) -> bool {
+        self.stop();
+        let Some(t) = self.thread.take() else { return true };
+        let until = Instant::now() + Duration::from_secs(3);
+        while !t.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !t.is_finished() {
+            crate::sys::log("Remote Play: its thread is still busy with the network; not waited for");
+            return false;
+        }
+        let _ = t.join();
+        true
+    }
+}
+
 impl Drop for Play {
     fn drop(&mut self) {
-        self.stop();
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.end();
     }
 }
 

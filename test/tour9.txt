@@ -1,0 +1,59 @@
+# Needs a network where the other addresses do not exist, and PS5NX_IP set to this machine's address on it.
+# Nothing answers on the network: searching, connecting and giving up must not hold anything.
+wait 300
+# A search that is stopped with B is over at once.
+press A
+wait 300
+mark
+press B
+settle
+within 200
+wait 600
+# Looking for PS5s where there are none.
+mark
+press A
+wait 300
+press DOWN
+press UP
+settle
+until No PS5 answered
+within 12000
+shot 97-nobody
+# Connecting to an address where nothing is, and giving up.
+press DOWN
+press A
+text 10.99.0.5
+until Connecting
+wait 1200
+mark
+press B
+free
+within 300
+# Again, while the first try is still running out its time; then left alone.
+press A
+text 10.99.0.5
+until Connecting
+wait 500
+press B
+free
+press A
+text 10.99.0.6
+mark
+until The helper is not running
+within 14000
+shot 98-no-helper
+press B
+free
+# A search right after, then another connection given up during it.
+press UP
+press A
+wait 400
+press DOWN
+press A
+text 10.99.0.7
+until Connecting
+wait 300
+press B
+free
+settle
+wait 3000

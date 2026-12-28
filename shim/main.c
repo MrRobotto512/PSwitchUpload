@@ -21,10 +21,10 @@ static bool sockets_up(void) {
     c.udp_rx_buf_size = 0x40000; // a whole keyframe of Remote Play arrives at once
     c.sb_efficiency = 8;
     c.num_bsd_sessions = 10; // calls that wait keep one each
-    if (R_SUCCEEDED(socketInitialize(&c))) return true;
+    if (R_SUCCEEDED(socketInitialize(&c))) return ps5nx_log("network: 10 calls at a time"), true;
     c.num_bsd_sessions = 6;
-    if (R_SUCCEEDED(socketInitialize(&c))) return true;
-    ps5nx_log("the large socket buffers were refused");
+    if (R_SUCCEEDED(socketInitialize(&c))) return ps5nx_log("network: 6 calls at a time"), true;
+    ps5nx_log("network: the large socket buffers were refused, 3 calls at a time");
     return R_SUCCEEDED(socketInitializeDefault());
 }
 
@@ -188,13 +188,23 @@ int main(int argc, char **argv) {
         }
     }
 
-    ps5nx_stop();
+    bool left = ps5nx_stop() != 0;
     power(false, false);
     if (game) {
         ps5nx_pad_motion(false);
         ps5nx_screen_close();
     } else {
         framebufferClose(&g_fb);
+    }
+    if (left) {
+        // Threads that wait for a network that does not answer are still there. Taking the
+        // network away under them, or giving the memory back to the homebrew loader, would crash;
+        // waiting for them is a Switch that does not close the app. The system ends them all.
+        ps5nx_replace_now();
+        ps5nx_log("closed, with the network side still busy");
+        ps5nx_log_close();
+        appletUnlockExit();
+        svcExitProcess();
     }
     plExit();
     nifmExit();

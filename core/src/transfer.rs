@@ -116,6 +116,8 @@ pub struct Queue {
     file: PathBuf,
     all: Mutex<Vec<Arc<Transfer>>>,
     bell: tokio::sync::Notify,
+    /// How `wake` reaches the bell from the screen's thread (see `client::Inner::later`).
+    through: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     running: AtomicBool,
 }
 
@@ -128,7 +130,7 @@ impl Queue {
         let jobs: Vec<Job> = read_json(&file).unwrap_or_default();
         // What the last run left unfinished waits for a yes: the console may be off now.
         let all = jobs.into_iter().map(|j| Transfer::new(j, State::Paused)).collect();
-        Queue { file, all: Mutex::new(all), bell: Default::default(), running: AtomicBool::new(false) }
+        Queue { file, all: Mutex::new(all), bell: Default::default(), through: Default::default(), running: AtomicBool::new(false) }
     }
 
     fn save(&self) {
@@ -148,7 +150,18 @@ impl Queue {
     }
 
     pub fn wake(&self) {
+        match self.through.get() {
+            Some(f) => f(),
+            None => self.ring(),
+        }
+    }
+
+    pub fn ring(&self) {
         self.bell.notify_one();
+    }
+
+    pub fn ring_through(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.through.set(Box::new(f));
     }
 
     pub fn running(&self) -> bool {
