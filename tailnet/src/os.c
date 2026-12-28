@@ -294,7 +294,9 @@ int tn_sock_errno(void)
 	}
 }
 
+#ifndef TN_VWAKE
 int tn_poll(struct pollfd *p, unsigned n, int timeout_ms) { return poll(p, (nfds_t)n, timeout_ms); }
+#endif
 void tn_sleep_ms(int ms)
 {
 	if (ms <= 0)
@@ -435,8 +437,113 @@ void tn_sock_shutdown_wr(int fd)
 
 /* ---------------- wake channel ---------------- */
 
-/* The Switch has no pipe(): a pair of UDP sockets on 127.0.0.1, as on Windows. */
-#if defined(_WIN32) || defined(__SWITCH__)
+/* The Switch has no pipe(), and its sleep ends every socket, the ones on 127.0.0.1 too: a wake
+ * channel made of sockets is dead after it, and a thread waiting on one can then neither be woken
+ * nor stopped. So a wake channel there is no descriptor at all: a flag, under a number no real
+ * descriptor has, and tn_poll waits on the real sockets in short slices and looks at the flags
+ * in between. A wake is seen within one slice; a socket is seen at once, as before. TN_VWAKE
+ * builds the same on another system (for tests). */
+#ifdef TN_VWAKE
+#define VWAKE_BASE 0x40000000
+#define VWAKE_MAX 32
+#define VWAKE_SLICE_MS 20
+static int g_vwake_used[VWAKE_MAX], g_vwake_set[VWAKE_MAX];
+
+static int64_t vwake_ms(void) { return tn_mono_us() / 1000; }
+
+static int vwake_slot(int fd) { return fd >= VWAKE_BASE && fd < VWAKE_BASE + 2 * VWAKE_MAX ? (fd - VWAKE_BASE) / 2 : -1; }
+
+int tn_wake_pair(int *r, int *w)
+{
+	for (int i = 0; i < VWAKE_MAX; i++) {
+		int free_ = 0;
+		if (__atomic_compare_exchange_n(&g_vwake_used[i], &free_, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+			__atomic_store_n(&g_vwake_set[i], 0, __ATOMIC_SEQ_CST);
+			*r = VWAKE_BASE + 2 * i;
+			*w = VWAKE_BASE + 2 * i + 1;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+void tn_wake_signal(int w)
+{
+	int i = vwake_slot(w);
+	if (i >= 0)
+		__atomic_store_n(&g_vwake_set[i], 1, __ATOMIC_SEQ_CST);
+}
+
+void tn_wake_drain(int r)
+{
+	int i = vwake_slot(r);
+	if (i >= 0)
+		__atomic_store_n(&g_vwake_set[i], 0, __ATOMIC_SEQ_CST);
+}
+
+void tn_wake_close(int r, int w)
+{
+	(void)w;
+	int i = vwake_slot(r);
+	if (i >= 0) {
+		__atomic_store_n(&g_vwake_set[i], 0, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&g_vwake_used[i], 0, __ATOMIC_SEQ_CST);
+	}
+}
+
+/* poll() over real sockets and wake channels. As poll(): the count of entries with something to
+ * tell, 0 when the time is up, -1 for an error of the real poll (a wake that is due is told
+ * first: the error comes back at the next call). */
+int tn_poll(struct pollfd *p, unsigned n, int timeout_ms)
+{
+	enum { REAL_MAX = 128 };
+	struct pollfd real[REAL_MAX];
+	unsigned at[REAL_MAX], m = 0;
+	int64_t end = timeout_ms >= 0 ? vwake_ms() + timeout_ms : 0;
+	for (unsigned i = 0; i < n; i++) {
+		p[i].revents = 0;
+		if (p[i].fd >= 0 && vwake_slot(p[i].fd) < 0 && m < REAL_MAX) {
+			real[m] = p[i];
+			at[m++] = i;
+		}
+	}
+	for (;;) {
+		int woken = 0;
+		for (unsigned i = 0; i < n; i++) {
+			int k = vwake_slot(p[i].fd);
+			if (k >= 0 && (p[i].events & POLLIN) && __atomic_load_n(&g_vwake_set[k], __ATOMIC_SEQ_CST)) {
+				p[i].revents = POLLIN;
+				woken++;
+			}
+		}
+		int slice = woken ? 0 : VWAKE_SLICE_MS;
+		if (!woken && timeout_ms >= 0) {
+			int64_t left = end - vwake_ms();
+			if (left < slice)
+				slice = left < 0 ? 0 : (int)left;
+		}
+		int r = 0;
+		if (m) {
+			for (unsigned j = 0; j < m; j++)
+				real[j].revents = 0;
+			r = poll(real, (nfds_t)m, slice);
+		} else if (slice > 0) {
+			tn_sleep_ms(slice); /* nothing but wake channels: no call into the network at all */
+		}
+		if (r > 0) {
+			for (unsigned j = 0; j < m; j++)
+				p[at[j]].revents = real[j].revents;
+			return r + woken;
+		}
+		if (woken)
+			return woken;
+		if (r < 0)
+			return -1;
+		if (timeout_ms >= 0 && vwake_ms() >= end)
+			return 0;
+	}
+}
+#elif defined(_WIN32)
 int tn_wake_pair(int *r, int *w)
 {
 	int a = tn_sock_open(SOCK_DGRAM), b = tn_sock_open(SOCK_DGRAM);

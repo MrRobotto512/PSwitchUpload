@@ -29,6 +29,12 @@ fn main() {
         // lwIP asserts abort(); a bad assert must not take the app down.
         .define("LWIP_NOASSERT", None)
         .define("_DEFAULT_SOURCE", None);
+    // The Switch's wake channels (tailnet/src/os.c) on Linux too, where the Switch's loop runs
+    // there (`--cfg ps5nx_loop`): the same code is what the tests run.
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    if std::env::var("CARGO_ENCODED_RUSTFLAGS").is_ok_and(|f| f.contains("ps5nx_loop")) {
+        b.define("TN_VWAKE", "1");
+    }
     let mut files: Vec<PathBuf> = Vec::new();
     for f in [
         "crypto.c", "json.c", "util.c", "keys.c", "net.c", "noise.c", "hpack.c", "wg.c", "disco.c", "ip.c", "derp.c", "dp.c",

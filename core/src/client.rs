@@ -1256,6 +1256,9 @@ impl Client {
         let (done, wait) = channel();
         let i = inner.clone();
         let closer = std::thread::Builder::new().name("closing".into()).stack_size(256 << 10).spawn(move || {
+            // The Tailscale device has threads of its own: ended first, while the network is
+            // still there for them.
+            let away_gone = crate::away::shutdown(Duration::from_secs(4));
             rt.block_on(async {
                 for _ in 0..40 {
                     if !i.queue.running() {
@@ -1275,7 +1278,7 @@ impl Client {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let _ = done.send(i.threads.load(Ordering::SeqCst) == 0);
+            let _ = done.send(away_gone && i.threads.load(Ordering::SeqCst) == 0);
         });
         let clean = closer.is_ok() && wait.recv_timeout(Duration::from_secs(10)) == Ok(true);
         inner.alive.over.store(true, Ordering::Relaxed);

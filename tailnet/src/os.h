@@ -123,6 +123,10 @@ int tn_sock_accept(int fd);                             /* nonblocking, -1 */
 uint16_t tn_sock_local_port(int fd);
 void tn_sock_setint(int fd, int level, int opt, int v);
 void tn_sock_shutdown_wr(int fd);
+/* Wake channels that are no descriptors (os.c): always on the Switch. */
+#if defined(__SWITCH__) && !defined(TN_VWAKE)
+#define TN_VWAKE 1
+#endif
 int tn_poll(struct pollfd *p, unsigned n, int timeout_ms);
 /* Sleep this thread for ms milliseconds (no wake-up: callers keep it short). */
 void tn_sleep_ms(int ms);

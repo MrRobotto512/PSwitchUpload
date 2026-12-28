@@ -180,6 +180,7 @@ pub unsafe extern "C" fn ps5nx_typed(text: *const c_char) {
 /// 0: everything of the app's has ended. Else threads of its network side are still running,
 /// and the process has to be ended as a whole.
 pub extern "C" fn ps5nx_stop() -> i32 {
+    crate::sys::log("closing");
     match APP.take() {
         Some((a, _)) => i32::from(!a.close()),
         None => 0,

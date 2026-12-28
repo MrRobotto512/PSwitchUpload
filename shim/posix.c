@@ -47,8 +47,11 @@ void ps5nx_log_close(void) {
 }
 
 // A crash leaves where it happened, as offsets into the .elf of this build, then goes on to
-// Atmosphère's own error screen.
-extern char __start__[];
+// Atmosphère's own error screen. The offsets are from _start, the first instruction of the
+// program: the linker's own __start__ is a plain number, 0 wherever the program is loaded, and
+// with it the log held whole addresses that only told anything once the load address was guessed.
+extern void _start(void);
+#define __start__ ((char *)&_start)
 void __libnx_exception_handler(ThreadExceptionDump *c) {
     char s[512];
     int n = snprintf(s, sizeof s, "crash %#x at %#llx, from %#llx, address %#llx; calls:", c->error_desc,

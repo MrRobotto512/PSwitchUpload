@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -120,6 +121,13 @@ struct Away {
 }
 
 static IT: OnceLock<Away> = OnceLock::new();
+/// The app is closing: no device is started any more, and the keeper ends.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// The keeper's thread is running.
+static KEEPING: AtomicBool = AtomicBool::new(false);
+/// A device that stays paused this long is started anew: the network may be back without its
+/// own look at it having told.
+const PAUSED_TOO_LONG: Duration = Duration::from_secs(30);
 
 fn it() -> Option<&'static Away> {
     IT.get()
@@ -158,6 +166,7 @@ fn device_name(name: &str) -> String {
 
 /// Called once, when the app starts. `tails`: what the saved PS5s told about themselves at home.
 pub fn init(dir: &Path, name: &str, tails: impl IntoIterator<Item = (String, Ipv4Addr)>) {
+    CLOSING.store(false, Ordering::SeqCst);
     let a = IT.get_or_init(|| Away { dir: dir.to_path_buf(), name: device_name(name), st: Mutex::default() });
     let on = crate::client::read_json::<Saved>(&a.saved()).is_some_and(|s| s.on);
     {
@@ -175,6 +184,9 @@ pub fn init(dir: &Path, name: &str, tails: impl IntoIterator<Item = (String, Ipv
 }
 
 fn start(a: &'static Away) -> Result<(), String> {
+    if CLOSING.load(Ordering::SeqCst) {
+        return Err("the app is closing".into());
+    }
     std::fs::create_dir_all(a.keys()).map_err(|e| format!("its folder could not be made ({e})"))?;
     #[cfg(not(target_os = "horizon"))]
     if let Some(f) = fake::Fake::from_env(&a.keys()) {
@@ -216,6 +228,10 @@ fn start(a: &'static Away) -> Result<(), String> {
 }
 
 fn started(a: &'static Away, node: Dev) -> Result<(), String> {
+    if CLOSING.load(Ordering::SeqCst) {
+        drop(node);
+        return Err("the app is closing".into());
+    }
     let old = {
         let mut st = a.st();
         st.error.clear();
@@ -223,7 +239,16 @@ fn started(a: &'static Away, node: Dev) -> Result<(), String> {
         st.shown.phase = Phase::Starting;
         let keeper = std::mem::replace(&mut st.keeper, true);
         if !keeper {
-            let _ = std::thread::Builder::new().name("away".into()).stack_size(256 << 10).spawn(move || keep(a));
+            KEEPING.store(true, Ordering::SeqCst);
+            let made = std::thread::Builder::new().name("away".into()).stack_size(256 << 10).spawn(move || {
+                keep(a);
+                a.st().keeper = false;
+                KEEPING.store(false, Ordering::SeqCst);
+            });
+            if made.is_err() {
+                KEEPING.store(false, Ordering::SeqCst);
+                st.keeper = false;
+            }
         }
         st.node.replace(Arc::new(node))
     };
@@ -278,8 +303,15 @@ fn look(a: &Away, node: &Dev) -> Summary {
 fn keep(a: &'static Away) {
     let mut last = Instant::now();
     let mut mended = crate::client::mended();
+    let mut paused: Option<Instant> = None;
     loop {
-        std::thread::sleep(Duration::from_millis(500));
+        // In short steps: the app closing is not kept waiting.
+        for _ in 0..10 {
+            if CLOSING.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let mut stood = last.elapsed();
         if stood > Duration::from_secs(4) {
             // The network side notices within a moment of waking.
@@ -308,6 +340,18 @@ fn keep(a: &'static Away) {
         }
         let now = look(a, &node);
         drop(node);
+        if now.phase != Phase::Paused {
+            paused = None;
+        } else if paused.get_or_insert_with(Instant::now).elapsed() >= PAUSED_TOO_LONG && on {
+            log("paused for long: starting again");
+            end(a);
+            if let Err(e) = start(a) {
+                log(&format!("not started again: {e}"));
+            }
+            paused = None;
+            last = Instant::now();
+            continue;
+        }
         a.st().shown = now;
     }
 }
@@ -331,6 +375,54 @@ pub fn turn_on() -> Result<(), String> {
         return Ok(());
     }
     start(a).map_err(|e| format!("Tailscale did not start: {e}."))
+}
+
+/// The app is closing: ends the device and the keeper, and waits for their threads for at most
+/// `limit`. `false`: some are still running. They use the network and this app's memory, so
+/// the app must not hand either back while they do (a Switch that crashed on closing the app,
+/// 0.4.0 to 0.4.2: the device was never ended, and went on after the network was closed).
+pub fn shutdown(limit: Duration) -> bool {
+    let Some(a) = it() else { return true };
+    CLOSING.store(true, Ordering::SeqCst);
+    let until = Instant::now() + limit;
+    let gone = |what: &dyn Fn() -> bool| {
+        while !what() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        what()
+    };
+    // The keeper first: it may be starting a device this moment.
+    if !gone(&|| !KEEPING.load(Ordering::SeqCst)) {
+        log("closing: the keeper did not end in time");
+        return false;
+    }
+    // Ending a device waits for its threads, and those may wait for a network that is gone.
+    let Ok(ending) = std::thread::Builder::new().name("away-end".into()).stack_size(256 << 10).spawn(move || {
+        let old = a.st().node.take();
+        end(a);
+        let Some(mut node) = old else { return false };
+        node.unmap_all();
+        // Its threads end where the last holder lets go of it: here, once a call that is
+        // running on another thread has returned.
+        loop {
+            match Arc::try_unwrap(node) {
+                Ok(dev) => break drop(dev),
+                Err(held) => node = held,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }) else {
+        return false;
+    };
+    if !gone(&|| ending.is_finished()) {
+        log("closing: the device did not end in time");
+        return false;
+    }
+    if ending.join().unwrap_or(false) {
+        log("ended, for the app to close");
+    }
+    true
 }
 
 /// Leaves the network until it is turned on again; the sign-in is kept.
