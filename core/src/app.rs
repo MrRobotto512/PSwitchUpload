@@ -5,7 +5,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use crate::away::Phase;
-use crate::client::{join, Client, Console, Entry, Event, Hardware, Ps5Tail, Switch, TailOp, Volume, Why};
+use crate::client::{join, Client, Console, Entry, Event, Hardware, Presence, Ps5Tail, Switch, TailOp, Volume, Why};
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
@@ -138,6 +138,14 @@ pub enum Then {
     TailSearch,
     /// Asks for the Tailscale address of the saved PS5 at this address.
     AskTail(String),
+}
+
+/// How a saved PS5's state reads on the first screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Warn,
+    Quiet,
 }
 
 /// A dialog that follows what it shows.
@@ -350,6 +358,9 @@ pub struct App {
     /// The person waits for the PS5's answer about it.
     tail_wait: bool,
     tail_asked: u64,
+    /// Whether each saved PS5 answered when it was last asked, for the first screen.
+    presence: std::collections::HashMap<String, Presence>,
+    presence_asked: u64,
 }
 
 impl App {
@@ -408,6 +419,8 @@ impl App {
             ps5_tail: None,
             tail_wait: false,
             tail_asked: 0,
+            presence: Default::default(),
+            presence_asked: 0,
         }
     }
 
@@ -584,6 +597,12 @@ impl App {
             self.rate = Rate::default();
         }
         self.dirty |= running.is_some() || spinning;
+        // The first screen says which saved PS5s are on: asked again every few seconds while it
+        // is the screen that shows.
+        if self.linked.is_none() && self.playing.is_none() && !self.home.is_empty() && (self.presence_asked == 0 || self.ms >= self.presence_asked + 8000) {
+            self.presence_asked = self.ms.max(1);
+            self.client.presence(self.home.iter().map(|c| c.host.clone()).collect());
+        }
         let now = crate::away::summary();
         if now != self.tail {
             let came_up = now.phase == Phase::Running && self.tail.phase != Phase::Running;
@@ -672,6 +691,24 @@ impl App {
         let cur = self.dialog.as_ref().filter(|d| d.live == Some(live) && d.choices.len() == choices.len()).map_or(start, |d| d.cur);
         self.dialog = Some(Dialog { title: title.into(), text, choices, cur, menu: false, spin, back: Then::Nothing, qr, live: Some(live) });
         self.dirty = true;
+    }
+
+    /// Whether the saved PS5 at `host` is on, as its row on the first screen says it; `None`
+    /// until it has been asked.
+    pub fn presence_words(&self, host: &str) -> Option<(Tone, &'static str)> {
+        let through = self.tail.phase == Phase::Running;
+        let on_tailscale = self.tail.paths.iter().find(|p| p.0 == host).map(|p| p.3);
+        Some(match self.presence.get(host)? {
+            Presence::On if crate::away::is_away(host) => (Tone::Good, "On, through Tailscale"),
+            Presence::On => (Tone::Good, "On"),
+            Presence::Rest => (Tone::Warn, "Rest mode"),
+            // Silent at its own address: away from home, the Tailscale network knows more.
+            Presence::Silent => match on_tailscale.filter(|_| through) {
+                Some(true) => (Tone::Good, "On, through Tailscale"),
+                Some(false) => (Tone::Quiet, "Off or in rest mode"),
+                None => (Tone::Quiet, "No answer"),
+            },
+        })
     }
 
     /// What the row on the first screen says.
@@ -829,6 +866,11 @@ impl App {
         // An answer to something given up on.
         let wanted = self.trying.is_some();
         match e {
+            Event::Presence { host, state } => {
+                if self.presence.insert(host, state) != Some(state) {
+                    self.dirty = true;
+                }
+            }
             Event::TailFound { asked, found } => {
                 self.home = self.client.inner.consoles();
                 self.tail_wait = false;

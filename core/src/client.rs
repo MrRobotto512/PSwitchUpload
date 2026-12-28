@@ -95,6 +95,16 @@ impl Ps5Tail {
     }
 }
 
+/// Whether a saved PS5 answers at its address right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    On,
+    /// In rest mode, with its network features on.
+    Rest,
+    /// Nothing answered: off, away, or not saying.
+    Silent,
+}
+
 /// What the app asks of the PS5's Tailscale device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TailOp {
@@ -215,6 +225,8 @@ pub enum Event {
     Tail { host: String, asked: bool, state: Result<Ps5Tail, String> },
     /// This Switch's own Tailscale was turned on or off.
     TailSet(Result<(), String>),
+    /// Whether the saved PS5 at `host` answers, for the first screen.
+    Presence { host: String, state: Presence },
     /// Saved PS5s whose Tailscale address is known from now, with it. `asked`: the person asked
     /// to look for them.
     TailFound { asked: bool, found: Vec<(String, std::net::Ipv4Addr)> },
@@ -1008,6 +1020,24 @@ impl Client {
                 (false, false) => Ok(crate::away::turn_off()),
             };
             i.send(Event::TailSet(r));
+        });
+    }
+
+    /// Asks each of these PS5s whether it is on, with the question any PS5 answers (the one a
+    /// search uses): no helper needed, and nothing is changed or woken.
+    pub fn presence(&self, hosts: Vec<String>) {
+        self.inner.later(move |i, rt| {
+            for host in hosts {
+                let i = i.clone();
+                rt.spawn_blocking(move || {
+                    let state = match crate::ddp::state_now(&host, Duration::from_millis(1200)) {
+                        Some(crate::ddp::CODE_STANDBY) => Presence::Rest,
+                        Some(_) => Presence::On,
+                        None => Presence::Silent,
+                    };
+                    i.send(Event::Presence { host, state });
+                });
+            }
         });
     }
 

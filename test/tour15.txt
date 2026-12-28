@@ -1,0 +1,25 @@
+# The first screen says whether a saved PS5 is on (needs FAKE_HELPER=1).
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press R 3
+press DOWN 2
+press A
+settle
+presence On
+shot 90-on
+ps5 asleep
+presence Rest mode
+shot 91-rest
+ps5 off
+presence No answer
+shot 92-silent
+ps5
+presence On

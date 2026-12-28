@@ -171,6 +171,13 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     let found = app.home_found();
     let saved = app.home.len();
     let mut rows: Vec<(&'static str, String, String, bool)> = Vec::new();
+    let states: Vec<Option<(Rgb, &'static str)>> = app.home.iter().map(|p| {
+        app.presence_words(&p.host).map(|(tone, text)| (match tone {
+            crate::app::Tone::Good => t.good,
+            crate::app::Tone::Warn => t.warn,
+            crate::app::Tone::Quiet => t.muted,
+        }, text))
+    }).collect();
     for p in &app.home {
         // Under a name of the person's own, the PS5's stays readable.
         let about = if p.label.is_empty() || p.name.is_empty() { p.host.clone() } else { format!("{}, {}", p.host, p.name) };
@@ -201,7 +208,13 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         } else {
             c.icon(icon, 24.0, x + 25.0, r.mid_y() - 14.0, 28.0, if *strong { t.text } else { t.accent });
         }
-        let aw = if about.is_empty() { 0.0 } else { c.label_right(r.right() - 26.0, r.mid_y(), 20.0, t.muted, about) + 24.0 };
+        let mut aw = if about.is_empty() { 0.0 } else { c.label_right(r.right() - 26.0, r.mid_y(), 20.0, t.muted, about) + 24.0 };
+        // Whether it is on, with a dot in the same colour, left of its address.
+        if let Some((col, text)) = states.get(n).copied().flatten() {
+            let sw = c.label_right(r.right() - 26.0 - aw, r.mid_y(), 20.0, col, text);
+            c.round(rect(r.right() - 26.0 - aw - sw - 20.0, r.mid_y() - 5.0, 10.0, 10.0), 5.0, col);
+            aw += sw + 20.0 + 24.0;
+        }
         let name = c.fonts.fit(name, 24.0, w - 110.0 - aw);
         c.label(x + 74.0, r.mid_y(), 24.0, t.text, &name);
         hits.push((r, Hit::Item(n)));

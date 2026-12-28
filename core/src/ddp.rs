@@ -484,6 +484,12 @@ pub fn standby_probe(host: &str, budget: Duration, sends: u32) -> Option<u16> {
     r
 }
 
+/// [`standby_probe`] without a log line, for the first screen, which asks every few seconds
+/// (added for ps5upload-nx).
+pub fn state_now(host: &str, budget: Duration) -> Option<u16> {
+    standby_probe_inner(host, budget, STANDBY_PROBE_SENDS)
+}
+
 fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> {
     // A console reached through Tailscale is asked there (#1055): its home address says nothing
     // away from home, and "no answer" there read as "off or on another network".

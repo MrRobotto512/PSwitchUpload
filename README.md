@@ -20,6 +20,8 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 - **Docked and handheld settings**: 1080p for the TV, 720p in your hands, or whatever you set
   for each. The app changes over by itself, and offers a quick reconnect when you dock during a game
 - **Wakes the PS5** from rest mode, when its power settings allow it
+- **Shows which PS5 is on**: each saved PS5 says on the first screen whether it is on, in rest mode,
+  or reached through Tailscale
 - **Away from home**: Tailscale is built in, so the Switch reaches your PS5 from anywhere through your
   own Tailscale network, with no ports opened on your router and no PSN
 - **A portal** that swirls while the PS5 connects, then opens onto the game

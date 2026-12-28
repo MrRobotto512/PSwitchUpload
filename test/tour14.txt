@@ -27,6 +27,9 @@ until Found on Tailscale
 shot 80-found
 until 1 saved PS5 can be reached
 press B
+# Its row says so: silent at its home address, and on the network.
+presence On, through Tailscale
+shot 80-row
 press DOWN
 press A
 wait 300

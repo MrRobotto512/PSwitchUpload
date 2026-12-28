@@ -173,6 +173,18 @@ fn main() {
                 let (want, name) = rest.strip_prefix('!').map_or((true, rest), |n| (false, n));
                 assert_eq!(app.home.iter().any(|c| c.shown() == name), want, "{line}: {:?}", app.home);
             }
+            // Waits until the first saved PS5's row says this: `presence Rest mode`.
+            "presence" => {
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    let now = app.home.first().and_then(|c| app.presence_words(&c.host)).map(|p| p.1);
+                    if now == Some(rest) {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "never came: {line}; it says {now:?}");
+                }
+            }
             // The saved PS5 has another address at home now: `moved 127.0.0.1 192.0.2.1`.
             "moved" => {
                 let (from, to) = rest.split_once(' ').unwrap();

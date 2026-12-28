@@ -54,8 +54,9 @@ pub struct Summary {
     /// Whether a sign-in is kept on this Switch.
     pub signed: bool,
     /// How each of those PS5s is reached through Tailscale now: its home address, whether that
-    /// is device to device, and how long a packet takes then.
-    pub paths: Vec<(String, bool, Option<f64>)>,
+    /// is device to device, how long a packet takes then, and whether the network says the PS5
+    /// is on it right now.
+    pub paths: Vec<(String, bool, Option<f64>, bool)>,
     /// The devices of the network that may be PS5s (by their name) and are online now.
     pub maybe: Vec<(String, Ipv4Addr)>,
 }
@@ -259,7 +260,7 @@ fn look(a: &Away, node: &Dev) -> Summary {
     let st = a.st();
     let paths = st.tails.iter().map(|(host, ip)| {
         let p = s.peers.iter().find(|p| p.ip == Some(*ip));
-        (host.clone(), p.is_some_and(|p| p.path == PathKind::Direct), p.and_then(|p| p.latency_ms))
+        (host.clone(), p.is_some_and(|p| p.path == PathKind::Direct), p.and_then(|p| p.latency_ms), p.is_some_and(|p| p.online))
     }).collect();
     let signed = st.shown.signed || phase == Phase::Running;
     // A PS5 is called "PS5" there, or after its own name with "-ps5u", as this Switch is.
@@ -449,9 +450,9 @@ pub fn words_shown(host: &str, s: &Summary) -> Option<String> {
         return None;
     }
     Some(match s.paths.iter().find(|p| p.0 == host) {
-        Some((_, true, Some(ms))) => format!("through Tailscale (direct, {ms:.0} ms)"),
-        Some((_, true, None)) => "through Tailscale (direct)".into(),
-        Some((_, false, _)) => "through Tailscale (relayed)".into(),
+        Some((_, true, Some(ms), _)) => format!("through Tailscale (direct, {ms:.0} ms)"),
+        Some((_, true, None, _)) => "through Tailscale (direct)".into(),
+        Some((_, false, ..)) => "through Tailscale (relayed)".into(),
         None => "through Tailscale".into(),
     })
 }
