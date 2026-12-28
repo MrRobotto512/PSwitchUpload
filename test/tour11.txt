@@ -1,0 +1,44 @@
+# A name of the person's own for a saved PS5.
+wait 100
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press R 3
+press DOWN
+press A
+wait 300
+saved !Den
+press X
+press DOWN 2
+shot 99-options
+press A
+text   Den upstairs, the one with the long name  
+wait 100
+saved Den upstairs, the one wi
+shot 99-renamed
+# It stays after connecting again, and shows at the top.
+press A
+settle
+wait 200
+linked Den upstairs, the one wi
+saved Den upstairs, the one wi
+shot 99-linked
+press R 3
+press A
+wait 300
+# A closed keyboard changes nothing; the PS5's own name comes back when asked.
+press X
+shown Den upstairs, the one wi
+press DOWN 2
+press A
+notext
+saved Den upstairs, the one wi
+press X
+press DOWN 3
+press A
+saved !Den upstairs, the one wi

@@ -1,5 +1,5 @@
 //! How the app looks: 1280 x 720, everything reachable with a thumb.
-use crate::app::{key, named, App, Hit, Tab, TABS};
+use crate::app::{key, App, Hit, Tab, TABS};
 use crate::client::Entry;
 use crate::portal::{Portal, Scene};
 use crate::gfx::{icons, rect, Canvas, Rect, Rgb, H, W};
@@ -105,7 +105,7 @@ fn header(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
     }
     x += 4.0;
     x += button(c, t, x, mid, key::R);
-    let (dot, text) = if app.up { (t.good, named(&ps5.name).to_string()) } else { (t.warn, "Reconnecting".to_string()) };
+    let (dot, text) = if app.up { (t.good, ps5.shown().to_string()) } else { (t.warn, "Reconnecting".to_string()) };
     let text = c.fonts.fit(&text, 20.0, W as f32 - x - 90.0);
     let w = c.label_right(W as f32 - 28.0, mid, 20.0, t.text, &text);
     c.round(rect(W as f32 - 28.0 - w - 22.0, mid - 5.0, 10.0, 10.0), 5.0, dot);
@@ -172,7 +172,9 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     let saved = app.home.len();
     let mut rows: Vec<(&'static str, String, String, bool)> = Vec::new();
     for p in &app.home {
-        rows.push((icons::CONSOLE, named(&p.name).to_string(), p.host.clone(), true));
+        // Under a name of the person's own, the PS5's stays readable.
+        let about = if p.label.is_empty() || p.name.is_empty() { p.host.clone() } else { format!("{}, {}", p.host, p.name) };
+        rows.push((icons::CONSOLE, p.shown().to_string(), about, true));
     }
     for f in &found {
         let name = if f.name.is_empty() { "PS5".to_string() } else { f.name.clone() };

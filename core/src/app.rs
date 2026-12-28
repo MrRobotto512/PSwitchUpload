@@ -86,6 +86,9 @@ pub enum Then {
     GiveUp,
     AskAddress,
     Forget(String),
+    /// Asks for the person's own name for the PS5 at this address.
+    NamePs5(String),
+    OwnName(String),
     Copy(Vec<Job>),
     Mkdir,
     Rename,
@@ -156,7 +159,12 @@ enum Ask {
     Mkdir(usize),
     Rename(usize, String),
     Passcode,
+    /// The person's name for the PS5 at this address.
+    Name(String),
 }
+
+/// How long a PS5's own name may be: it has to fit its row.
+const NAME_MAX: u32 = 24;
 
 pub struct Keyboard {
     pub title: String,
@@ -605,7 +613,8 @@ impl App {
                 self.dialog = None;
                 self.home = self.client.inner.consoles();
                 self.home_cur = 0;
-                self.linked = Some(Console { host: host.clone(), name, key: String::new() });
+                let label = self.home.iter().find(|c| c.host == host).map_or(String::new(), |c| c.label.clone());
+                self.linked = Some(Console { host: host.clone(), name, key: String::new(), label });
                 (self.about, self.up, self.tab, self.active) = (about, true, Tab::Play, 1);
                 self.panes[1] = Pane::new(true);
                 self.hardware = None;
@@ -977,9 +986,9 @@ impl App {
                     if self.saved_play.keys(&c.host).is_none() {
                         return self.run(Then::Connect(c));
                     }
-                    self.menu(named(&c.name).to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
+                    self.menu(c.shown().to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
                 } else if let Some(f) = found.get(i - saved) {
-                    self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), key: String::new() }));
+                    self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), ..Default::default() }));
                 } else if i == all - 1 {
                     self.run(Then::CheckUpdate);
                 } else if i == all - 3 {
@@ -999,12 +1008,16 @@ impl App {
             }
             key::X => {
                 if let Some(c) = self.home.get(self.home_cur).cloned() {
-                    let title = named(&c.name).to_string();
+                    let title = c.shown().to_string();
                     let mut v = vec![
                         choice("Connect", Then::Connect(c.clone())),
                         choice("Send the helper", Then::Launch(c.clone())),
+                        choice("Rename", Then::NamePs5(c.host.clone())),
                         danger("Forget this PS5", Then::Forget(c.host.clone())),
                     ];
+                    if !c.label.is_empty() {
+                        v.insert(3, choice("Use the PS5's own name", Then::OwnName(c.host.clone())));
+                    }
                     if self.saved_play.keys(&c.host).is_some() {
                         v.insert(0, choice("Remote Play", Then::Play(c.host)));
                     }
@@ -1434,6 +1447,11 @@ impl App {
                 });
                 self.type_in(Ask::Address, "The PS5's address (Settings > Network)", near, 2, 15);
             }
+            Then::NamePs5(host) => {
+                let now = self.home.iter().find(|c| c.host == host).map_or(String::new(), |c| if c.label.is_empty() { c.name.clone() } else { c.label.clone() });
+                self.type_in(Ask::Name(host), "Your name for this PS5", now, 0, NAME_MAX);
+            }
+            Then::OwnName(host) => self.name_ps5(&host, ""),
             Then::Forget(host) => {
                 self.client.forget_console(&host);
                 self.saved_play.consoles.retain(|k| k.host != host);
@@ -1546,8 +1564,7 @@ impl App {
                     return self.ask_turn_on(Then::TurnOnPlay(host, true));
                 }
                 self.busy("Starting Remote Play", "", Then::StopPlay);
-                let name = self.home.iter().find(|c| c.host == host).map_or("", |c| &c.name);
-                let name = named(name).to_string();
+                let name = self.home.iter().find(|c| c.host == host).map_or("the PS5", |c| c.shown()).to_string();
                 let tx = self.client.inner.tx.clone();
                 let set = self.saved_play.now(self.docked);
                 let video = set.video.clone();
@@ -1669,6 +1686,16 @@ impl App {
         self.question(title, text, vec![danger("Delete", Then::Delete(p.remote, paths)), choice("Cancel", Then::Nothing)]);
     }
 
+    /// The person's own name for a saved PS5, everywhere it shows; empty: the PS5's again.
+    fn name_ps5(&mut self, host: &str, label: &str) {
+        self.client.name_console(host, label);
+        self.home = self.client.inner.consoles();
+        if let Some(c) = self.linked.as_mut().filter(|c| c.host == host) {
+            c.label = label.into();
+        }
+        self.dirty = true;
+    }
+
     // ---- the keyboard
 
     fn type_in(&mut self, a: Ask, title: &str, initial: String, kind: u32, max: u32) {
@@ -1705,6 +1732,10 @@ impl App {
                     self.question("The code has six digits", "Look at the PS5's screen for it.", vec![choice("Enter the code", Then::EnterCode), choice("Cancel", Then::GiveUp)]);
                 }
             },
+            Ask::Name(host) => {
+                let name: String = text.chars().filter(|c| !c.is_control()).take(NAME_MAX as usize).collect();
+                self.name_ps5(&host, name.trim());
+            }
             Ask::Address => match text.parse::<std::net::Ipv4Addr>() {
                 Ok(ip) => {
                     let host = ip.to_string();

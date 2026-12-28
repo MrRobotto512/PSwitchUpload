@@ -52,6 +52,20 @@ pub struct Console {
     /// refused.
     #[serde(default)]
     pub key: String,
+    /// The person's own name for it; empty: the PS5's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+impl Console {
+    /// The name to show.
+    pub fn shown(&self) -> &str {
+        match (self.label.is_empty(), self.name.is_empty()) {
+            (false, _) => &self.label,
+            (true, false) => &self.name,
+            (true, true) => "the PS5",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -339,7 +353,7 @@ impl Inner {
 
     async fn adopt(&self, host: &str, s: Session) {
         let info = tokio::time::timeout(Duration::from_secs(5), s.node_info()).await.ok().and_then(Result::ok);
-        let c = Console { host: host.into(), name: s.peer_name().into(), key: ava1::hex::encode(&s.peer_key()) };
+        let c = Console { host: host.into(), name: s.peer_name().into(), key: ava1::hex::encode(&s.peer_key()), label: String::new() };
         let about = info.map_or(String::new(), |i| match i.firmware {
             Some(f) if !f.is_empty() => format!("Helper {}, firmware {f}", i.version),
             _ => format!("Helper {}", i.version),
@@ -515,8 +529,12 @@ impl Inner {
     }
 
     /// Puts `c` first in the list.
-    pub fn save_console(&self, c: Console) {
+    pub fn save_console(&self, mut c: Console) {
         let mut v = self.consoles();
+        // The person's name for it stays, unless another PS5 has taken the address.
+        if let Some(old) = v.iter().find(|x| x.host == c.host && c.label.is_empty() && (x.key == c.key || x.key.is_empty() || c.key.is_empty())) {
+            c.label = old.label.clone();
+        }
         v.retain(|x| x.host != c.host);
         v.insert(0, c);
         self.write_consoles(&v);
@@ -793,6 +811,16 @@ impl Client {
     }
 
     /// A console got another address from the router.
+    /// The person's own name for a saved PS5; empty: the PS5's again.
+    pub fn name_console(&self, host: &str, label: &str) {
+        let mut v = self.inner.consoles();
+        v.iter_mut().filter(|c| c.host == host).for_each(|c| c.label = label.into());
+        self.inner.write_consoles(&v);
+        if let Some(c) = self.inner.target.lock().unwrap().as_mut().filter(|c| c.host == host) {
+            c.label = label.into();
+        }
+    }
+
     pub fn moved(&self, from: &str, to: &str) {
         let mut v = self.inner.consoles();
         if v.iter().all(|c| c.host != to) {

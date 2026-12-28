@@ -92,6 +92,8 @@ After that the helper is not needed for playing: choose the PS5 on the first scr
 Play**. A PS5 in rest mode is woken, if its Power Saving settings allow staying connected to the
 internet and being turned on from the network.
 
+With more than one PS5, give each a name of your own: **X** on a saved PS5, then **Rename**.
+
 ## Controls while playing
 
 | Switch | PS5 |

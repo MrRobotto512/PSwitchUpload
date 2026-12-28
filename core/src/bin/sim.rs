@@ -141,6 +141,12 @@ fn main() {
             }
             // Remote Play's switches on the PS5: `rp 0 1` is off for all, `rp 1 0` off for its user.
             "rp" => std::fs::write(std::env::var("PS5NX_RP").unwrap(), rest).unwrap(),
+            // A saved PS5 shows under this name, `saved Den`; or none does, `saved !Den`. `linked Den`: the connected one.
+            "saved" => {
+                let (want, name) = rest.strip_prefix('!').map_or((true, rest), |n| (false, n));
+                assert_eq!(app.home.iter().any(|c| c.shown() == name), want, "{line}: {:?}", app.home);
+            }
+            "linked" => assert_eq!(app.linked.as_ref().map(|c| c.shown()), Some(rest), "{line}"),
             // A row of the Play tab with its value: `row Remote Play Off`.
             "row" => assert!(app.play_rows().iter().any(|r| format!("{} {}", r.0, r.2) == rest), "{line}: {:?}", app.play_rows()),
             // The Switch goes into the dock, or out of it: `dock on`, `dock off`.
