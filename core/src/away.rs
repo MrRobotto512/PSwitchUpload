@@ -206,6 +206,8 @@ fn start(a: &'static Away) -> Result<(), String> {
         // Never the link itself: whoever opens it signs this Switch in.
         Event::LoginUrl(_) => log("a sign-in link is ready"),
         Event::State(s) => log(&format!("now {s}")),
+        // With the Switch's own word on its connection: whether it was the Wi-Fi that went.
+        Event::Log(l) if l.starts_with("network down") || l.starts_with("network up") => log(&format!("{l}; {}", crate::sys::link())),
         Event::Log(l) | Event::Path(l) => log(&l),
         Event::Error(e) => {
             log(&format!("error: {e}"));
@@ -223,7 +225,7 @@ fn start(a: &'static Away) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     // A Switch that changes networks has its new one at once, like a phone.
-    node.set_resume_after(Duration::from_secs(3));
+    node.set_resume_after(Duration::from_secs(1));
     started(a, Dev::Real(node))
 }
 

@@ -75,6 +75,60 @@ static void power(bool busy, bool game) {
     if (hosversionAtLeast(4, 0, 0)) appletSetWirelessPriorityMode(game ? AppletWirelessPriorityMode_OptimizedForWlan : AppletWirelessPriorityMode_Default);
 }
 
+// The connection is the system's. It keeps one up for an app that asks for it, as every game
+// that plays online does; an app that never asks only has a connection for as long as the system
+// wants one for itself, and that one was taken away every three minutes on one Wi-Fi network
+// (with full signal, and back 13 s later). What the system answers goes to the log.
+static NifmRequest g_hold;
+static bool g_hold_made;
+static int g_hold_state = -1;
+static u64 g_hold_asked, g_hold_looked;
+
+static void hold_ask(void) {
+    Result rc = nifmRequestSubmit(&g_hold);
+    g_hold_asked = now_ms();
+    if (R_FAILED(rc)) {
+        char s[96];
+        snprintf(s, sizeof s, "network: asking the system to hold the connection failed (%#x)", rc);
+        ps5nx_log(s);
+    }
+}
+
+static void hold_start(void) {
+    Result rc = nifmCreateRequest(&g_hold, true);
+    if (R_FAILED(rc)) {
+        char s[96];
+        snprintf(s, sizeof s, "network: the system gave no way to hold the connection (%#x)", rc);
+        ps5nx_log(s);
+        return;
+    }
+    g_hold_made = true;
+    hold_ask();
+}
+
+// Once a second: what became of the request, and asked again when the system let go of it.
+static void hold_look(void) {
+    u64 now = now_ms();
+    if (!g_hold_made || now - g_hold_looked < 1000) return;
+    g_hold_looked = now;
+    NifmRequestState st = NifmRequestState_Invalid;
+    if (R_FAILED(nifmGetRequestState(&g_hold, &st))) return;
+    if ((int)st != g_hold_state) {
+        char s[128];
+        g_hold_state = (int)st;
+        if (st == NifmRequestState_Available) snprintf(s, sizeof s, "network: the system holds the connection for this app");
+        else if (st == NifmRequestState_OnHold) snprintf(s, sizeof s, "network: waiting for the system to give this app the connection");
+        else snprintf(s, sizeof s, "network: the system does not hold the connection for this app (state %d, reason %#x)", (int)st, nifmGetResult(&g_hold));
+        ps5nx_log(s);
+    }
+    if (st != NifmRequestState_Available && st != NifmRequestState_OnHold && now - g_hold_asked >= 5000) hold_ask();
+}
+
+static void hold_end(void) {
+    if (g_hold_made) nifmRequestClose(&g_hold);
+    g_hold_made = false;
+}
+
 static Framebuffer g_fb;
 static void menus_open(void) {
     framebufferCreate(&g_fb, nwindowGetDefault(), PS5NX_W, PS5NX_H, PIXEL_FORMAT_RGBA_8888, 2);
@@ -114,7 +168,7 @@ int main(int argc, char **argv) {
     ps5nx_install_tidy();
     if (R_FAILED(romfsInit())) return fail("The app file is damaged", 1);
     if (!sockets_up()) return fail("The network could not be opened", (int)socketGetLastResult());
-    nifmInitialize(NifmServiceType_User);
+    if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) hold_start();
     if (R_FAILED(plInitialize(PlServiceType_User))) return fail("The system fonts could not be read", 3);
     if (R_SUCCEEDED(setsysInitialize())) {
         setsysGetColorSetId(&color);
@@ -136,6 +190,7 @@ int main(int argc, char **argv) {
         HidTouchScreenState touch = {0};
         int x = -1, y = -1;
         padUpdate(&pad);
+        hold_look();
         u64 held = HidNpadButton_AnyUp | HidNpadButton_AnyDown | HidNpadButton_ZL | HidNpadButton_ZR;
         padRepeaterUpdate(&rep, padGetButtons(&pad) & held);
         if (hidGetTouchScreenStates(&touch, 1) && touch.count > 0) {
@@ -207,6 +262,7 @@ int main(int argc, char **argv) {
         svcExitProcess();
     }
     plExit();
+    hold_end();
     nifmExit();
     socketExit();
     romfsExit();

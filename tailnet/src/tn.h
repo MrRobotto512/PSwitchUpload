@@ -601,6 +601,11 @@ static inline void tn_susp_on_down(tn_susp *s, int64_t now)
  * flapping between a network that comes and goes and a reconnect storm), capped. */
 static inline int64_t tn_susp_need_ms(const tn_susp *s)
 {
+#ifdef __SWITCH__
+	/* A Switch whose network comes back has it back: one that loses it every few minutes (a
+	 * Wi-Fi network that does that was seen) must not wait longer each time, up to five minutes. */
+	return s->base_ms;
+#endif
 	uint32_t sh = s->recent > 1 ? s->recent - 1 : 0;
 	if (sh > 8)
 		sh = 8;
