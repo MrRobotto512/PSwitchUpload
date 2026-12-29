@@ -220,6 +220,8 @@ pub enum Event {
     PairFailed(String),
     /// Which start it belongs to, and what happened.
     Play(u64, crate::play::PlayEvent),
+    /// The same for a place as Player 2 to 4.
+    Seat(u64, crate::guest::SeatEvent),
     Release(Result<crate::update::Release, String>),
     /// What the PS5's own Tailscale device says. `asked`: the person is looking at it.
     Tail { host: String, asked: bool, state: Result<Ps5Tail, String> },
@@ -291,6 +293,8 @@ pub struct Inner {
     /// The search that is running stops when this is set.
     finding: Mutex<Arc<AtomicBool>>,
     threads: Arc<std::sync::atomic::AtomicUsize>,
+    /// Places as Player 2 to 4 that are being served (`guest`): closing lets them say goodbye.
+    pub(crate) seats: std::sync::atomic::AtomicUsize,
 }
 
 type Job = Box<dyn FnOnce(&Arc<Inner>, &tokio::runtime::Handle) + Send>;
@@ -398,7 +402,7 @@ enum Opened {
     Asked(Event),
 }
 
-fn mgmt(body: &[u8]) -> Vec<u8> {
+pub(crate) fn mgmt(body: &[u8]) -> Vec<u8> {
     gen::MgmtText { body: body.to_vec(), more: None }.to_bytes().unwrap_or_default()
 }
 
@@ -443,7 +447,7 @@ impl Inner {
         self.target.lock().unwrap().clone()
     }
 
-    async fn dial(&self, c: &Console) -> Result<Session, Ava1Error> {
+    pub(crate) async fn dial(&self, c: &Console) -> Result<Session, Ava1Error> {
         let key = ava1::hex::decode(&c.key).and_then(|k| k.try_into().ok());
         // Home first. Away from home nothing answers there, and waiting out a whole connection
         // attempt for that would take long: a short knock tells. A refusal is an answer (the PS5
@@ -853,6 +857,7 @@ impl Client {
             relay,
             finding: Default::default(),
             threads,
+            seats: Default::default(),
         });
         crate::away::init(&inner.cfg.dir, &inner.cfg.name, inner.consoles().into_iter().filter_map(|c| Some((c.host, c.tail.parse().ok()?))));
         let ring = inner.clone();
@@ -884,6 +889,15 @@ impl Client {
                 i.send(e);
             }
         });
+    }
+
+    /// A place as Player 2, 3 or 4 on the PS5 at `c`, through its helper: kept until the seat is
+    /// dropped. What happens to it comes as `Event::Seat(no, ..)`.
+    pub fn seat(&self, c: Console, rumble: bool, machine: Arc<dyn crate::play::Machine>, no: u64) -> crate::guest::Seat {
+        let tx = self.inner.tx.clone();
+        let (seat, shared) = crate::guest::Seat::new(rumble, machine, move |e| drop(tx.send(Event::Seat(no, e))));
+        self.go(move |i| crate::guest::run(i, shared, c));
+        seat
     }
 
     /// The six digits the console shows.
@@ -1261,7 +1275,9 @@ impl Client {
             let away_gone = crate::away::shutdown(Duration::from_secs(4));
             rt.block_on(async {
                 for _ in 0..40 {
-                    if !i.queue.running() {
+                    // A seat that was left tells the PS5, which then takes the controller away
+                    // at once.
+                    if !i.queue.running() && i.seats.load(Ordering::Relaxed) == 0 {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;

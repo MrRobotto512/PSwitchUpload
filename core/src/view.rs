@@ -47,6 +47,9 @@ pub fn draw(app: &mut App, c: &mut Canvas) {
     if app.in_game() {
         return over_game(app, c, t);
     }
+    if app.at_pad() {
+        return at_pad(app, c, t);
+    }
     c.clear(t.base);
     let mut hits = Vec::new();
     header(app, c, t, &mut hits);
@@ -299,16 +302,48 @@ fn over_game(app: &mut App, c: &mut Canvas, t: &Theme) {
         c.shade(rect(12.0, 12.0, w, 30.0), 8.0, 0, 0.65);
         c.label(24.0, 27.0, 17.0, 0xffffff, s);
     }
+    if let Some(note) = app.seat_note() {
+        let w = c.fonts.width(&note, 17.0) + 24.0;
+        c.shade(rect(W as f32 - 12.0 - w, 12.0, w, 30.0), 8.0, 0, 0.65);
+        c.label(W as f32 - w, 27.0, 17.0, 0xffffff, &note);
+    }
     if app.dialog.is_some() {
         dialog(app, c, t, &mut hits);
-        // Not the same buttons as in the rest of the app.
-        let (yes, no) = app.yes_no();
-        let (mid, y) = (W as f32 / 2.0, H as f32 - 34.0);
-        c.round(rect(mid - 136.0, y - 21.0, 272.0, 42.0), 21.0, t.surface);
-        for (x, k, name) in [(mid - 118.0, yes, "Choose"), (mid + 30.0, no, "Back")] {
-            button(c, t, x, y, k);
-            c.label(x + 38.0, y, 19.0, t.text, name);
-        }
+        choose_back(app, c, t);
+    }
+    app.hits = hits;
+}
+
+/// The two buttons of a dialog while the game has the others: not the same as in the rest of
+/// the app.
+fn choose_back(app: &App, c: &mut Canvas, t: &Theme) {
+    let (yes, no) = app.yes_no();
+    let (mid, y) = (W as f32 / 2.0, H as f32 - 34.0);
+    c.round(rect(mid - 136.0, y - 21.0, 272.0, 42.0), 21.0, t.surface);
+    for (x, k, name) in [(mid - 118.0, yes, "Choose"), (mid + 30.0, no, "Back")] {
+        button(c, t, x, y, k);
+        c.label(x + 38.0, y, 19.0, t.text, name);
+    }
+}
+
+/// The Switch is a second player's controller and nothing else: the game is on the TV.
+fn at_pad(app: &mut App, c: &mut Canvas, t: &Theme) {
+    let mut hits = Vec::new();
+    c.clear(t.base);
+    let (player, waiting) = app.seat().unwrap_or((0, false));
+    let mid = W as f32 / 2.0;
+    let card = rect(mid - 360.0, 150.0, 720.0, 380.0);
+    c.round(card, 24.0, t.surface);
+    c.icon(icons::PLAY, 24.0, mid - 27.0, card.y + 40.0, 54.0, t.accent);
+    c.label_mid(mid, card.y + 150.0, 60.0, t.text, &format!("Player {player}"));
+    let name = c.fonts.fit(&format!("on {}", app.playing_with()), 24.0, 640.0);
+    c.label_mid(mid, card.y + 210.0, 24.0, t.muted, &name);
+    let (col, line) = if waiting { (t.warn, "Connecting to the PS5 again") } else { (t.good, "Your buttons go to the PS5. The game is on the TV.") };
+    c.label_mid(mid, card.y + 276.0, 22.0, col, line);
+    c.label_mid(mid, card.y + 326.0, 20.0, t.muted, "Press − and + together for the menu and to leave");
+    if app.dialog.is_some() {
+        dialog(app, c, t, &mut hits);
+        choose_back(app, c, t);
     }
     app.hits = hits;
 }
@@ -341,6 +376,7 @@ fn play(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         hits.push((b, Hit::Item(i + 1)));
     }
     hints.push((key::A, if app.play_cur == 0 { "Start" } else if app.play_cur + 1 >= rows.len() { "Choose" } else { "Change" }));
+    hints.push((key::X, "Join as Player 2"));
 }
 
 fn when(secs: u64) -> String {

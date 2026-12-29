@@ -8,6 +8,7 @@ use crate::away::Phase;
 use crate::client::{join, Client, Console, Entry, Event, Hardware, Presence, Ps5Tail, Switch, TailOp, Volume, Why};
 use crate::discover::Found;
 use crate::gfx::Rect;
+use crate::guest::{Seat, SeatEvent};
 use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
 use crate::portal::{Scene, CLOSE, OPEN, SWIRL};
 use crate::rp_stream::button;
@@ -111,6 +112,12 @@ pub enum Then {
     EnterPasscode,
     NoPasscode,
     PressFor(u32, u64),
+    /// Asks how to join the game on the PS5 at this address as a second player.
+    AskJoin(String),
+    /// Joins it: with the PS5's picture on this Switch, or as a controller only.
+    Join(String, bool),
+    /// During Remote Play: the buttons become a second player's, or Player 1's again.
+    Seat(bool),
     Stats,
     /// Remote Play once more, with the settings for where the Switch is now.
     Reconnect,
@@ -275,6 +282,26 @@ struct Playing {
     shut: Option<f32>,
     /// It ended while the portal was still closing.
     ended: Option<Option<String>>,
+    /// The buttons are a second player's.
+    seat: Option<Seated>,
+    /// No picture and no sound: a controller only, for a guest who looks at the TV.
+    solo: bool,
+}
+
+/// A place as Player 2, 3 or 4 on the PS5 (`guest`).
+struct Seated {
+    seat: Seat,
+    no: u64,
+    /// 0 until the PS5 has made the controller.
+    player: u8,
+    /// The person has not been told yet which player they are.
+    greet: bool,
+    /// The way to the PS5's helper dropped and is being found again.
+    waiting: bool,
+    /// It is over: the buttons go nowhere until the person chooses. With what to tell them,
+    /// until they have been told.
+    over: bool,
+    said: Option<String>,
 }
 
 pub struct Scan {
@@ -303,6 +330,10 @@ pub struct App {
     pub client: Client,
     /// Counts the starts of Remote Play.
     play_no: u64,
+    /// Counts the places taken as a second player.
+    seat_no: u64,
+    /// A place that goes on into the next session, over a reconnect.
+    carry: Option<Seated>,
     rx: Receiver<Event>,
     pub light: bool,
     pub ms: u64,
@@ -387,6 +418,8 @@ impl App {
             sensors_failed: false,
             asked_hw: 0,
             play_no: 0,
+            seat_no: 0,
+            carry: None,
             home,
             home_cur: 0,
             scan: Scan { found: Vec::new(), busy: false, ran: false },
@@ -443,12 +476,13 @@ impl App {
             self.event(e);
             self.dirty = true;
         }
-        if self.playing.as_ref().is_some_and(|p| p.play.menu_asked()) && self.in_game() && self.dialog.is_none() {
+        if self.playing.as_ref().is_some_and(|p| p.play.menu_asked()) && (self.in_game() || self.at_pad()) && self.dialog.is_none() {
             self.game_menu();
         }
         self.ask_dock();
+        self.seat_news();
         // While the game has the buttons, they are not for the app.
-        if self.in_game() && self.dialog.is_none() {
+        if (self.in_game() || self.at_pad()) && self.dialog.is_none() {
             self.press = None;
         } else {
             for k in 0..32 {
@@ -552,7 +586,28 @@ impl App {
     /// The buttons that choose and go back. Over the game they are where the game has Cross and
     /// Circle.
     pub fn yes_no(&self) -> (u32, u32) {
-        if self.in_game() && !self.saved_play.settings.by_label { (key::B, key::A) } else { (key::A, key::B) }
+        if (self.in_game() || self.at_pad()) && !self.saved_play.settings.by_label { (key::B, key::A) } else { (key::A, key::B) }
+    }
+
+    /// The Switch is a controller only: a second player's, with the game on the TV.
+    pub fn at_pad(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.solo && p.seat.as_ref().is_some_and(|s| s.player != 0))
+    }
+
+    /// The place as a second player: which one (0: the PS5 has not made the controller yet),
+    /// and whether the way to the PS5 is being found again.
+    pub fn seat(&self) -> Option<(u8, bool)> {
+        let s = self.playing.as_ref()?.seat.as_ref().filter(|s| !s.over)?;
+        Some((s.player, s.waiting))
+    }
+
+    /// A line over the game while the second player's controller is not there.
+    pub fn seat_note(&self) -> Option<String> {
+        match self.seat()? {
+            (0, _) => Some("Joining as a second player".into()),
+            (n, true) => Some(format!("Player {n}: connecting again")),
+            _ => None,
+        }
     }
 
     pub fn playing_with(&self) -> &str {
@@ -1048,6 +1103,7 @@ impl App {
             // One that was given up may still report: it is not the one on the screen.
             Event::Play(no, e) if no == self.play_no => self.played(e),
             Event::Play(..) => {}
+            Event::Seat(no, e) => self.seated(no, e),
             Event::Release(r) => self.released(r),
             Event::UpdateProgress(n) => {
                 if let (Some(d), Some(r), true) = (&mut self.dialog, &self.new_version, self.updating.is_some()) {
@@ -1299,7 +1355,7 @@ impl App {
                     if self.saved_play.keys(&c.host).is_none() {
                         return self.run(Then::Connect(c));
                     }
-                    self.menu(c.shown().to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
+                    self.menu(c.shown().to_string(), vec![choice("Remote Play", Then::Play(c.host.clone())), choice("Join as Player 2", Then::AskJoin(c.host.clone())), choice("Files, transfers and settings", Then::Connect(c))]);
                 } else if let Some(f) = found.get(i - saved) {
                     self.run(Then::Connect(Console { host: f.host.clone(), name: f.name.clone(), ..Default::default() }));
                 } else if i == all - 1 {
@@ -1334,6 +1390,8 @@ impl App {
                     if !c.label.is_empty() {
                         v.insert(3, choice("Use the PS5's own name", Then::OwnName(c.host.clone())));
                     }
+                    // Before "Forget": what was there keeps its place.
+                    v.insert(v.len() - 1, choice("Join as Player 2", Then::AskJoin(c.host.clone())));
                     if self.saved_play.keys(&c.host).is_some() {
                         v.insert(0, choice("Remote Play", Then::Play(c.host)));
                     }
@@ -1387,6 +1445,7 @@ impl App {
                 self.look_at_switch(Why::Asked);
             }
             key::A if self.play_cur == n - 1 => self.run(Then::PairPlay(self.saved().host, false)),
+            key::X => self.run(Then::AskJoin(self.saved().host)),
             key::A | key::RIGHT => self.set_play(true),
             key::LEFT => self.set_play(false),
             _ => {}
@@ -1453,18 +1512,142 @@ impl App {
         // No key of the app's brought it, and the statistics may be on the screen already.
         self.dirty = true;
         let stats = if self.saved_play.settings.stats { "Hide the statistics" } else { "Show the statistics" };
-        let mut v = vec![
-            choice("Back to the game", Then::Nothing),
-            choice("PS button", Then::PressFor(button::PS, 120)),
-            choice("Hold the PS button", Then::PressFor(button::PS, 1500)),
-            choice("Create button", Then::PressFor(button::SHARE, 120)),
-            choice(stats, Then::Stats),
-            danger("Stop Remote Play", Then::StopPlay),
-        ];
-        if self.other_video() {
-            v.insert(5, choice(if self.docked { "Reconnect with the docked settings" } else { "Reconnect with the handheld settings" }, Then::Reconnect));
+        let (solo, seat) = self.playing.as_ref().map_or((false, None), |p| (p.solo, p.seat.as_ref().map(|s| (s.player, s.over))));
+        let buttons = [choice("PS button", Then::PressFor(button::PS, 120)), choice("Hold the PS button", Then::PressFor(button::PS, 1500)), choice("Create button", Then::PressFor(button::SHARE, 120))];
+        let title = match seat {
+            Some((n, false)) if n != 0 => format!("Player {n}"),
+            _ => "Remote Play".into(),
+        };
+        if solo {
+            let mut v = vec![choice("Back to the game", Then::Nothing)];
+            v.extend(buttons);
+            v.push(danger("Leave the game", Then::StopPlay));
+            return self.menu(title, v);
         }
-        self.menu("Remote Play", v);
+        let mut v = vec![choice("Back to the game", Then::Nothing)];
+        v.extend(buttons);
+        v.push(choice(stats, Then::Stats));
+        if self.other_video() {
+            v.push(choice(if self.docked { "Reconnect with the docked settings" } else { "Reconnect with the handheld settings" }, Then::Reconnect));
+        }
+        // Whose controller the buttons are. Below what was always there, which keeps its place.
+        match seat {
+            None => v.push(choice("Join as Player 2", Then::Seat(true))),
+            Some((_, false)) => v.push(choice("Play as Player 1 again", Then::Seat(false))),
+            Some((_, true)) => v.extend([choice("Join as Player 2 again", Then::Seat(true)), choice("Play as Player 1", Then::Seat(false))]),
+        }
+        v.push(danger("Stop Remote Play", Then::StopPlay));
+        self.menu(title, v);
+    }
+
+    // ---- a second player
+
+    /// The saved PS5 at `host`, when its helper knows this Switch: a second player goes
+    /// through the helper.
+    fn helper_of(&self, host: &str) -> Option<Console> {
+        self.client.inner.consoles().into_iter().find(|c| c.host == host && !c.key.is_empty())
+    }
+
+    /// Takes a place as a second player for the session that is running.
+    fn take_seat(&mut self) {
+        let Some(host) = self.playing.as_ref().map(|p| p.host.clone()) else { return };
+        let Some(c) = self.helper_of(&host) else {
+            return self.tell("Connect to this PS5 first", "A second player goes through the PS5's helper, which does not know this Switch yet. Choose the PS5 on the first screen, then “Files, transfers and settings”.");
+        };
+        self.seat_no += 1;
+        let seat = self.client.seat(c, self.saved_play.settings.rumble, self.machine.clone(), self.seat_no);
+        if let Some(p) = &mut self.playing {
+            p.play.seat(Some(seat.feed()));
+            p.seat = Some(Seated { seat, no: self.seat_no, player: 0, greet: true, waiting: false, over: false, said: None });
+        }
+    }
+
+    /// The Switch as a controller only.
+    fn start_solo(&mut self, host: String) {
+        if self.playing.is_some() {
+            return;
+        }
+        let Some(c) = self.helper_of(&host) else { return };
+        crate::away::home(&host);
+        let name = self.home.iter().find(|c| c.host == host).map_or("the PS5", |c| c.shown()).to_string();
+        let set = self.saved_play.now(self.docked);
+        let video = set.video.clone();
+        (self.seat_no, self.play_no) = (self.seat_no + 1, self.play_no + 1);
+        let seat = self.client.seat(c, set.rumble, self.machine.clone(), self.seat_no);
+        let (tx, no) = (self.client.inner.tx.clone(), self.play_no);
+        match Play::solo(set, self.machine.clone(), seat.feed(), move |e| drop(tx.send(Event::Play(no, e)))) {
+            Ok(play) => {
+                let seat = Seated { seat, no: self.seat_no, player: 0, greet: true, waiting: false, over: false, said: None };
+                self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat: Some(seat), solo: true });
+                self.busy("Joining as a second player", "", Then::StopPlay);
+            }
+            Err(t) => self.tell("Could not join", t),
+        }
+    }
+
+    /// The buttons become a second player's (`on`), or Player 1's again.
+    fn set_seat(&mut self, on: bool) {
+        let Some(p) = self.playing.as_mut().filter(|p| !p.solo) else { return };
+        // Leaving tells the PS5, which takes the controller away.
+        p.seat = None;
+        p.play.seat(None);
+        if on {
+            self.take_seat();
+        }
+    }
+
+    fn seated(&mut self, no: u64, e: SeatEvent) {
+        let Some(p) = &mut self.playing else { return };
+        let solo = p.solo;
+        let Some(st) = p.seat.as_mut().filter(|s| s.no == no) else { return };
+        match e {
+            SeatEvent::Step(t) if solo && st.player == 0 => self.busy("Joining as a second player", &t, Then::StopPlay),
+            SeatEvent::Step(_) => {}
+            SeatEvent::Seated(n) => {
+                let first = st.player == 0;
+                (st.player, st.waiting) = (n, false);
+                if first && solo {
+                    self.dialog = None;
+                }
+            }
+            SeatEvent::Waiting => st.waiting = true,
+            SeatEvent::Ended(None) => {}
+            SeatEvent::Ended(Some(text)) if solo => {
+                // Nothing is left of it without the controller.
+                if let Some(mut p) = self.playing.take() {
+                    p.play.leave();
+                }
+                self.play_no += 1;
+                self.dialog = None;
+                self.tell("The second player's place is gone", text);
+            }
+            SeatEvent::Ended(Some(text)) => (st.over, st.waiting, st.said) = (true, false, Some(text)),
+        }
+    }
+
+    /// What a second player has to be told, once nothing else is on the screen.
+    fn seat_news(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let Some(p) = &mut self.playing else { return };
+        // Over the game only once it can be seen.
+        if !(p.solo || p.picture && p.open >= OPEN && p.shut.is_none()) {
+            return;
+        }
+        let solo = p.solo;
+        let Some(st) = &mut p.seat else { return };
+        if let Some(text) = st.said.take() {
+            let title = if st.player == 0 { "No place as a second player".to_string() } else { format!("Player {} lost the controller", st.player) };
+            self.question(title, text, vec![choice("Try again", Then::Seat(true)), choice("Play as Player 1", Then::Seat(false)), danger("Stop Remote Play", Then::StopPlay), choice("Not now", Then::Nothing)]);
+        } else if st.player != 0 && std::mem::take(&mut st.greet) {
+            let n = st.player;
+            let text = format!("Your buttons are a second controller on the PS5 now. Player 1 is whoever plays there. The PS5 asks who is using a new controller once its PS button is pressed: press it, then pick a user on the {}.", if solo { "TV. For this menu later, press − and + together" } else { "picture" });
+            self.question(format!("You are Player {n}"), text, vec![choice("Press the PS button", Then::PressFor(button::PS, 120)), choice("Not now", Then::Nothing)]);
+        } else {
+            return;
+        }
+        self.dirty = true;
     }
 
     fn played(&mut self, e: PlayEvent) {
@@ -1493,8 +1676,10 @@ impl App {
         self.dirty = true;
         let failed = why.is_some() && was.as_ref().is_some_and(|p| !p.picture && self.linked.as_ref().is_some_and(|c| c.host == p.host));
         self.look_at_switch(if failed { Why::Failed } else { Why::Show });
-        if let (Some(p), None) = (was.filter(|p| p.again), &why) {
+        if let (Some(mut p), None) = (was.filter(|p| p.again), &why) {
             let host = p.host.clone();
+            // A second player stays one: the same controller on the PS5.
+            self.carry = p.seat.take();
             // Ends its threads: the decoder is free for the next one.
             drop(p);
             return self.run(Then::Play(host));
@@ -1871,6 +2056,7 @@ impl App {
                 }
             }
             Then::Play(host) => {
+                let carry = self.carry.take();
                 if self.playing.is_some() {
                     return;
                 }
@@ -1891,10 +2077,33 @@ impl App {
                 self.play_no += 1;
                 let no = self.play_no;
                 match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(no, e)))) {
-                    Ok(play) => self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None }),
+                    Ok(play) => {
+                        let seat = carry.filter(|s| !s.over);
+                        play.seat(seat.as_ref().map(|s| s.seat.feed()));
+                        self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat, solo: false });
+                    }
                     Err(t) => self.tell("Remote Play did not start", t),
                 }
             }
+            Then::AskJoin(host) => {
+                if self.helper_of(&host).is_none() {
+                    return self.tell("Connect to this PS5 first", "A second player goes through the PS5's helper, which does not know this Switch yet. Choose the PS5 on the first screen, then “Files, transfers and settings”.");
+                }
+                let mut v = vec![choice("Controller only: I look at the TV", Then::Join(host.clone(), false)), choice("Cancel", Then::Nothing)];
+                if self.saved_play.keys(&host).is_some() {
+                    v.insert(0, choice("With the picture on this Switch", Then::Join(host, true)));
+                }
+                self.question("Join as Player 2", "Someone else plays as Player 1 with a controller at the PS5, and your buttons become a second controller there. The PS5's helper has to be running.", v);
+            }
+            Then::Join(host, true) => {
+                self.run(Then::Play(host));
+                // Not a button reaches Player 1's controller: the place is asked for at once.
+                if self.playing.as_ref().is_some_and(|p| p.seat.is_none() && !p.solo) {
+                    self.take_seat();
+                }
+            }
+            Then::Join(host, false) => self.start_solo(host),
+            Then::Seat(on) => self.set_seat(on),
             Then::Tail => self.tail_panel(),
             Then::TailOn => {
                 self.tail.phase = Phase::Starting;

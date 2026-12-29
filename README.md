@@ -24,6 +24,8 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
   or reached through Tailscale
 - **Away from home**: Tailscale is built in, so the Switch reaches your PS5 from anywhere through your
   own Tailscale network, with no ports opened on your router and no PSN
+- **A second player**: the Switch joins a game on the PS5 as Player 2, with the PS5's picture or as a
+  controller only, while someone else plays as Player 1 at the PS5
 - **A portal** that swirls while the PS5 connects, then opens onto the game
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
 - **Transfers**: copy whole folders, with pause and cancel
@@ -51,6 +53,7 @@ background stands where the game would be. On a Switch the lettering looks sligh
 | Remote Play | Works on one Switch and PS5 | Tested |
 | HOME Menu icon (NSP) | Works on the same Switch | Contents checked |
 | Updating from the app | Works on the same Switch, as NRO and as NSP | Download and checks tested; installing cannot be |
+| A second player | **Not tried yet** | Tested against ps5upload's own controller code |
 | File transfers | **Not tried yet** | Tested |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
@@ -109,6 +112,29 @@ With more than one PS5, give each a name of your own: **X** on a saved PS5, then
 | − | Touchpad click |
 | Touchscreen | Touchpad; a short tap clicks it there |
 | − and + together | Menu: PS button, Create button, statistics, stop. There, too, B is Cross: B chooses, A goes back |
+
+## A second player
+
+Someone plays at the PS5 with a controller, as Player 1, and the Switch joins the same game as
+Player 2. The PS5's helper makes a second controller on the console (the same way ps5upload's Play
+Rooms do), and the Switch's buttons, sticks, touchscreen and motion go to it. The helper has to be
+running, and the Switch must have connected to it once.
+
+- On the first screen choose the PS5, then **Join as Player 2**. On the **Play** tab it is **X**.
+- **With the picture on this Switch** starts Remote Play for picture and sound; its own controller,
+  which is Player 1's, is left alone. **Controller only** shows no picture: you look at the TV.
+- The PS5 asks who is using a new controller once its PS button is pressed. The app offers to press
+  it; then pick a user on the picture or the TV.
+- During Remote Play the menu (− and + together) changes over at any time: **Join as Player 2**, and
+  **Play as Player 1 again**.
+- If Player 2 is taken, the Switch becomes Player 3 or 4.
+
+A PS5 gives one Remote Play picture at a time: while another device is on Remote Play, the Switch
+can only join as a controller. ps5upload's notes report the PS5's second controllers working on
+system software 13.60 and some older versions; on others the PS5 may refuse the controller or its
+buttons, and the app then says so.
+
+Joining a Play Room that ps5upload hosts on a computer is not built yet.
 
 ## Away from home
 

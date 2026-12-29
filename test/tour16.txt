@@ -1,0 +1,104 @@
+# A second player on the PS5: as a controller only, then with the PS5's picture (needs FAKE_HELPER=1).
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 300
+# Not paired for Remote Play yet: the controller alone is all there is to choose.
+press X
+until Join as Player 2
+shot a0-ask-controller-only
+press A
+seat 2
+until You are Player 2
+shot a1-you-are
+# Over a game the buttons that choose are where the game has them: B is Cross.
+press B
+pad2 pad 1 10000
+free
+shot a2-controller
+pad A
+pad2 pad 1 2000
+pad
+pad PLUS MINUS
+wait 150
+pad
+until Player 2
+shot a3-controller-menu
+press UP
+press B
+pad2 delete 1
+seat none
+settle
+# Now with the picture: Remote Play is paired and turned on first.
+press DOWN 11
+press A
+until Turn on Remote Play
+press A
+until Remote Play is on
+wait 50
+row Remote Play On
+press DOWN 2
+press A
+game on
+wait 4000
+pad PLUS MINUS
+wait 150
+pad
+until Remote Play
+press UP
+press B
+game off
+settle
+wait 400
+press X
+until Join as Player 2
+shot a4-ask
+press A
+game on
+seat 2
+wait 4500
+until You are Player 2
+shot a5-you-are-over-game
+press DOWN
+press B
+free
+pad Y
+pad2 pad 2 8000
+pad
+# The menu knows whose controller the buttons are, and gives them back.
+pad PLUS MINUS
+wait 150
+pad
+until Player 2
+shot a6-menu
+press UP 2
+press B
+pad2 delete 2
+seat none
+pad PLUS MINUS
+wait 150
+pad
+until Remote Play
+shot a7-menu-player-1
+press UP 2
+press B
+seat 2
+until You are Player 2
+press DOWN
+press B
+free
+pad PLUS MINUS
+wait 150
+pad
+until Player 2
+press UP
+press B
+game off
+pad2 delete 3
+settle

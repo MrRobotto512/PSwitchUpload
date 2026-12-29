@@ -11,6 +11,9 @@
 #include "ava1_server.h"
 #include "mgmt_fs.h"
 #include "mgmt_rpc.h"
+#include "vpad.h"
+#include "vpad_insert_abi.h"
+#include <errno.h>
 
 static char g_volumes[2048];
 static char g_code_path[512];
@@ -106,7 +109,141 @@ static int run_tailnet(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     return text(cx, s);
 }
 
+/* ---- Players 2 to 4: ps5upload's own controller code (payload/src/vpad.c) over a /dev/hid that
+ * writes down what each controller was sent, one line a time, into the file FAKEPS5_PAD names:
+ *   add H            a controller was made (H: its handle)
+ *   pad H BUTTONS LX LY RX RY L2 R2 TOUCHES   a state it took (the buttons in hex)
+ *   delete H
+ * FAKEPS5_PAD_REFUSE: the console takes no state (a system software with another layout).
+ * FAKEPS5_PAD_TAKEN=2: someone else is that player already. The game asks each controller to
+ * shake as hard as its triggers are pressed. */
+#define PADS 16
+static pthread_mutex_t g_pad_mtx = PTHREAD_MUTEX_INITIALIZER;
+static struct { int live; uint8_t l2, r2; } g_pads[PADS];
+static int g_pad_next = 1;
+static void pad_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#include <stdarg.h>
+static void pad_note(const char *fmt, ...) {
+    const char *p = getenv("FAKEPS5_PAD");
+    FILE *f = p ? fopen(p, "a") : NULL;
+    va_list ap;
+    if (!f) return;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fclose(f);
+}
+static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static int pad_open(void) { return 100; }
+static void pad_close(int fd) { (void)fd; }
+static int pad_ioctl(int fd, unsigned long req, void *arg) {
+    const uint8_t *a = arg;
+    int rc = 0;
+    (void)fd;
+    pthread_mutex_lock(&g_pad_mtx);
+    if (req == VPAD_IOCTL_ADD) {
+        /* {u32 op = 3; pad; u64 desc*; u64 int* handle} */
+        if (rd32(a) != 3) rc = -EINVAL;
+        else if (g_pad_next >= PADS) rc = -ENOSPC;
+        else {
+            g_pads[g_pad_next].live = 1;
+            g_pads[g_pad_next].l2 = g_pads[g_pad_next].r2 = 0;
+            *(int *)(uintptr_t)rd64(a + 16) = g_pad_next;
+            pad_note("add %d\n", g_pad_next++);
+        }
+    } else if (req == VPAD_IOCTL_INSERT || req == VPAD_INSERT_IOCTL_403) {
+        /* {u32 handle; pad; u64 state*; u8 0}: the state block's buttons at 0x0C, sticks at 0x10,
+         * triggers at 0x14, how many fingers at 0x1C */
+        uint32_t h = rd32(a);
+        const uint8_t *b = (const uint8_t *)(uintptr_t)rd64(a + 8);
+        if (req != VPAD_IOCTL_INSERT || getenv("FAKEPS5_PAD_REFUSE")) rc = -EINVAL;
+        else if (h >= PADS || !g_pads[h].live) rc = -ENOENT;
+        else {
+            g_pads[h].l2 = b[0x14];
+            g_pads[h].r2 = b[0x15];
+            pad_note("pad %u %x %u %u %u %u %u %u %u\n", h, rd32(b + 0x0C), b[0x10], b[0x11], b[0x12], b[0x13], b[0x14], b[0x15], b[0x1C]);
+        }
+    } else if (req == VPAD_IOCTL_DELETE) {
+        /* {u8 op = 5; pad7; u32 handle} */
+        uint32_t h = rd32(a + 8);
+        if (a[0] != 5 || h >= PADS || !g_pads[h].live) rc = -EINVAL;
+        else {
+            g_pads[h].live = 0;
+            pad_note("delete %u\n", h);
+        }
+    } else if (req == VPAD_IOCTL_OUTPUT) {
+        /* {u32 handle; pad; u64 fields[12]}: motors is field 2, color field 3 */
+        uint32_t h = rd32(a);
+        if (h >= PADS || !g_pads[h].live) rc = -ENOENT;
+        else {
+            uint8_t motors[2] = {g_pads[h].l2, g_pads[h].r2}, color[3] = {0, 0, 255};
+            memcpy((uint8_t *)(uintptr_t)rd64(a + 8 + 2 * 8), motors, 2);
+            memcpy((uint8_t *)(uintptr_t)rd64(a + 8 + 3 * 8), color, 3);
+            *(uint32_t *)(uintptr_t)rd64(a + 8) = 1;
+            *(uint32_t *)(uintptr_t)rd64(a + 8 + 11 * 8) = 1;
+        }
+    } else {
+        rc = -ENOTTY;
+    }
+    pthread_mutex_unlock(&g_pad_mtx);
+    return rc;
+}
+static const vpad_hid_t k_pad_hid = {pad_open, pad_ioctl, pad_close};
+static uint32_t pad_user(void) { return 0x10000001u; }
+
+typedef int (*vpad_fn)(const char *body, size_t n, long long now_ms, char *out, size_t cap);
+/* As the helper's own table does (mgmt_call_text_keep): a refusal, {"ok":false,"err":..}, is an
+ * error status whose cause is that whole body. */
+static int vpad_answer(mgmt_ctx_t *cx, const char *out, int len) {
+    char token[64];
+    if (len < 0) return mgmt_reply_error(cx, AVA1_ERR_INTERNAL, "internal");
+    if (mgmt_legacy_failure(out, (size_t)len, token, sizeof token)) {
+        int st = mgmt_status_for_token(token);
+        if ((size_t)len > cx->cap) return mgmt_reply_error(cx, st, token);
+        memcpy(cx->out, out, (size_t)len);
+        cx->out_len = (size_t)len;
+        return st;
+    }
+    return mgmt_reply_text(cx, out, (size_t)len, -1);
+}
+static int vpad_run(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx, vpad_fn fn) {
+    static __thread char body[VPAD_REQ_MAX + 1];
+    char out[VPAD_OUT_MAX];
+    ava1_mgmt_text_t m;
+    if (ava1_mgmt_text_decode(q, n, &m) != 0 || m.body_len > VPAD_REQ_MAX) return mgmt_reply_error(cx, AVA1_ERR_PROTOCOL, "bad_request");
+    memcpy(body, m.body, m.body_len);
+    body[m.body_len] = 0;
+    return vpad_answer(cx, out, fn(body, m.body_len, vpad_now_ms(), out, sizeof out));
+}
+static int run_vpad_open(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    static __thread char body[VPAD_REQ_MAX + 1];
+    char out[VPAD_OUT_MAX];
+    ava1_mgmt_text_t m;
+    if (ava1_mgmt_text_decode(q, n, &m) != 0 || m.body_len > VPAD_REQ_MAX) return mgmt_reply_error(cx, AVA1_ERR_PROTOCOL, "bad_request");
+    memcpy(body, m.body, m.body_len);
+    body[m.body_len] = 0;
+    return vpad_answer(cx, out, vpad_open_json(body, m.body_len, vpad_now_ms(), pad_user, out, sizeof out));
+}
+static int run_vpad_state(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return vpad_run(q, n, cx, vpad_state_json); }
+static int run_vpad_states(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return vpad_run(q, n, cx, vpad_states_json); }
+static int run_vpad_hb(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return vpad_run(q, n, cx, vpad_hb_json); }
+static int run_vpad_close(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return vpad_run(q, n, cx, vpad_close_json); }
+static int run_vpad_output(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return vpad_run(q, n, cx, vpad_output_json); }
+static int run_vpad_status(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    char out[VPAD_OUT_MAX];
+    (void)q; (void)n;
+    return vpad_answer(cx, out, vpad_status_json(vpad_now_ms(), out, sizeof out));
+}
+
 static const mgmt_entry_t k_table[] = {
+    {AVA1_METHOD_VPAD_OPEN, 346, 347, 0, run_vpad_open},
+    {AVA1_METHOD_VPAD_STATE, 348, 349, 0, run_vpad_state},
+    {AVA1_METHOD_VPAD_STATES, 350, 351, 0, run_vpad_states},
+    {AVA1_METHOD_VPAD_HB, 352, 353, 0, run_vpad_hb},
+    {AVA1_METHOD_VPAD_CLOSE, 354, 355, 0, run_vpad_close},
+    {AVA1_METHOD_VPAD_OUTPUT, 356, 357, 0, run_vpad_output},
+    {AVA1_METHOD_VPAD_STATUS, 358, 359, 0, run_vpad_status},
     {AVA1_METHOD_TAILNET, 366, 367, 0, run_tailnet},
     {AVA1_METHOD_NODE_SHUTDOWN, 22, 23, 0, run_shutdown},
     {AVA1_METHOD_FS_VOLUMES, 34, 35, 0, run_volumes},
@@ -139,6 +276,12 @@ int fake_setup(const char *volumes, const char *code_path, unsigned pairing_s, c
         memcpy(g_launch.launch_token, token, 16);
     }
     ava1_test_app_install();
+    vpad_set_hid(&k_pad_hid);
+    if (getenv("FAKEPS5_PAD_TAKEN")) {
+        char q[160], out[VPAD_OUT_MAX];
+        int n = snprintf(q, sizeof q, "{\"slot\":%d,\"token\":\"0123456789abcdef0123456789abcdef\"}", atoi(getenv("FAKEPS5_PAD_TAKEN")));
+        vpad_open_json(q, (size_t)n, vpad_now_ms(), pad_user, out, sizeof out);
+    }
     return mgmt_rpc_install(k_table, sizeof k_table / sizeof k_table[0], NULL, NULL, NULL);
 }
 

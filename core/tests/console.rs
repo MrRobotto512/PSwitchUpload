@@ -8,6 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ps5nx_core::client::*;
+use ps5nx_core::guest::SeatEvent;
+use ps5nx_core::rp_stream::{button, ControllerState};
+use ps5nx_core::standin::Bench;
 use ps5nx_core::transfer::{Job, State, Transfer};
 
 static PORT: AtomicU16 = AtomicU16::new(21000);
@@ -17,6 +20,8 @@ struct Rig {
     ps5: Option<Child>,
     port: u16,
     app: Option<(Client, Receiver<Event>)>,
+    /// More of the stand-in PS5's settings, for its next start.
+    env: Vec<(&'static str, String)>,
 }
 
 impl Drop for Rig {
@@ -40,7 +45,7 @@ impl Rig {
         // The app's folder and the "SD card" are inside $SWITCHFS_ROOT.
         std::os::unix::fs::symlink(base.join(tag), dir.join("sd")).unwrap();
         let port = PORT.fetch_add(4, Ordering::SeqCst);
-        let mut r = Rig { dir, ps5: None, port, app: None };
+        let mut r = Rig { dir, ps5: None, port, app: None, env: Vec::new() };
         r.open_app();
         r
     }
@@ -68,6 +73,8 @@ impl Rig {
     fn fake(&self) -> Command {
         let mut c = Command::new(std::env::var("FAKEPS5").unwrap());
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        // What its extra controllers are sent is written down there.
+        c.env("FAKEPS5_PAD", self.dir.join("state/pad")).envs(self.env.iter().map(|(k, v)| (k, v)));
         c.env_remove("LD_PRELOAD").arg(self.dir.join("ps5")).arg(self.dir.join("state")).args(["--port", &self.port.to_string(), "--loader-port", &(self.port + 2).to_string()]);
         c
     }
@@ -439,4 +446,127 @@ fn says_what_the_sd_card_cannot_take() {
     let e = r.ended().unwrap();
     assert!(e.contains("Not enough space on the SD card"), "{e}");
     assert!(!r.sd("huge.ava-part").exists());
+}
+
+// ---- a second player
+
+/// What the stand-in PS5's extra controllers were sent, a line each (test/fakeps5/src/table.c).
+fn pad(r: &Rig) -> Vec<String> {
+    std::fs::read_to_string(r.dir.join("state/pad")).unwrap_or_default().lines().map(String::from).collect()
+}
+
+fn seated(r: &Rig, no: u64) -> u8 {
+    r.wait("a place", |e| match e {
+        Event::Seat(n, SeatEvent::Seated(p)) if *n == no => Some(*p),
+        Event::Seat(_, SeatEvent::Ended(Some(t))) => panic!("no place: {t}"),
+        _ => None,
+    })
+}
+
+fn seat_ended(r: &Rig, no: u64) -> Option<String> {
+    r.wait("the place's end", |e| if let Event::Seat(n, SeatEvent::Ended(t)) = e { (*n == no).then(|| t.clone()) } else { None })
+}
+
+#[test]
+fn a_second_player_gets_a_controller_plays_and_leaves() {
+    let r = Rig::paired("seat");
+    let bench = Bench::new(10_000, 60);
+    let saved = r.c().inner.consoles().remove(0);
+    let seat = r.c().seat(saved, true, bench.clone(), 1);
+    assert_eq!(seated(&r, 1), 2);
+    assert_eq!(seat.player(), 2);
+    let feed = seat.feed();
+    // Cross with the stick hard left and the right trigger half down.
+    feed.push(ControllerState { buttons: button::CROSS, lx: -32768, r2: 128, ..Default::default() });
+    // The release comes right behind it, as after a quick tap: the PS5 still sees both.
+    feed.push(ControllerState::default());
+    until("the press and its release", || {
+        let p = pad(&r);
+        let down = p.iter().position(|l| l == "pad 1 4200 0 128 128 128 0 128 0");
+        down.is_some_and(|d| p[d + 1..].iter().any(|l| l == "pad 1 0 128 128 128 128 0 0 0"))
+    });
+    // The game shakes a controller as hard as its triggers are pressed: felt on the Switch.
+    feed.push(ControllerState { l2: 40, r2: 200, ..Default::default() });
+    until("the vibration", || bench.rumbles.lock().unwrap().contains(&(40, 200)));
+    // A button that stays down stays down: the PS5's helper lets go of a controller it hears
+    // nothing from for 400 ms.
+    feed.push(ControllerState { buttons: button::CIRCLE, ..Default::default() });
+    until("the held button", || pad(&r).last().is_some_and(|l| l == "pad 1 2000 128 128 128 128 0 0 0"));
+    std::thread::sleep(Duration::from_millis(1300));
+    assert_eq!(pad(&r).last().unwrap(), "pad 1 2000 128 128 128 128 0 0 0", "it was let go of");
+    // Leaving takes the controller away at once.
+    drop(seat);
+    assert_eq!(seat_ended(&r, 1), None);
+    until("the controller's end", || pad(&r).last().is_some_and(|l| l == "delete 1"));
+    assert_eq!(bench.rumbles.lock().unwrap().last(), Some(&(0, 0)));
+}
+
+#[test]
+fn a_second_player_comes_back_after_the_helper_was_gone() {
+    let mut r = Rig::paired("seat-back");
+    let saved = r.c().inner.consoles().remove(0);
+    let seat = r.c().seat(saved, false, Bench::new(10_000, 60), 4);
+    assert_eq!(seated(&r, 4), 2);
+    r.stop();
+    r.wait("the wait", |e| matches!(e, Event::Seat(4, SeatEvent::Waiting)).then_some(()));
+    r.start();
+    assert_eq!(seated(&r, 4), 2);
+    seat.feed().push(ControllerState { buttons: button::DPAD_UP, ..Default::default() });
+    until("the press on the new controller", || pad(&r).last().is_some_and(|l| l == "pad 1 10 128 128 128 128 0 0 0"));
+}
+
+#[test]
+fn a_taken_place_gives_the_next_and_a_full_console_says_so() {
+    let mut r = Rig::paired("seat-taken");
+    r.stop();
+    r.env.push(("FAKEPS5_PAD_TAKEN", "2".into()));
+    r.start();
+    let saved = r.c().inner.consoles().remove(0);
+    let _seat = r.c().seat(saved, false, Bench::new(10_000, 60), 1);
+    assert_eq!(seated(&r, 1), 3);
+}
+
+#[test]
+fn a_console_that_takes_no_buttons_is_named() {
+    let mut r = Rig::paired("seat-refused");
+    r.stop();
+    r.env.push(("FAKEPS5_PAD_REFUSE", "1".into()));
+    r.start();
+    let saved = r.c().inner.consoles().remove(0);
+    let seat = r.c().seat(saved, false, Bench::new(10_000, 60), 1);
+    assert_eq!(seated(&r, 1), 2);
+    let feed = seat.feed();
+    for n in 0..200i16 {
+        feed.push(ControllerState { lx: n * 100, ..Default::default() });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = seat_ended(&r, 1).expect("a reason");
+    assert!(said.contains("takes no buttons") && said.contains("code"), "{said}");
+}
+
+#[test]
+fn no_helper_means_no_second_player() {
+    let mut r = Rig::paired("seat-none");
+    let saved = r.c().inner.consoles().remove(0);
+    r.stop();
+    let _seat = r.c().seat(saved, false, Bench::new(10_000, 60), 1);
+    let said = seat_ended(&r, 1).expect("a reason");
+    assert!(said.contains("does not answer") && said.contains("Send the helper"), "{said}");
+}
+
+#[test]
+fn a_second_player_needs_no_connection_of_the_apps() {
+    // From the first screen the app is connected to no PS5: the seat has a session of its own.
+    let r = Rig::paired("seat-alone");
+    let saved = r.c().inner.consoles().remove(0);
+    r.c().disconnect();
+    std::thread::sleep(Duration::from_millis(300));
+    let seat = r.c().seat(saved, false, Bench::new(10_000, 60), 1);
+    assert_eq!(seated(&r, 1), 2);
+    seat.feed().push(ControllerState { buttons: button::DPAD_DOWN, ..Default::default() });
+    until("the press", || pad(&r).last().is_some_and(|l| l == "pad 1 40 128 128 128 128 0 0 0"));
+    // And keeps it: nothing else of the app's takes the helper's one session away.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(pad(&r).last().unwrap(), "pad 1 40 128 128 128 128 0 0 0");
+    assert_eq!(pad(&r).iter().filter(|l| l.starts_with("add")).count(), 1);
 }

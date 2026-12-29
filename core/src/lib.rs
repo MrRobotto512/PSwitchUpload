@@ -22,6 +22,7 @@ pub mod ddp; // copied from ps5upload, like rp_* and remoteplay
 pub mod discover;
 pub mod ffi;
 pub mod gfx;
+pub mod guest;
 pub mod launch;
 pub mod local;
 pub mod play;

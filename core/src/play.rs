@@ -457,6 +457,8 @@ struct Shared {
     video_came: Condvar,
     sound: Mutex<(Jitter, Option<AudioHeader>)>,
     press: Mutex<VecDeque<(u32, u64)>>,
+    /// Set: the buttons go to this place as Player 2 to 4, not to Remote Play's controller.
+    seat: Mutex<Option<crate::guest::Feed>>,
     passcode: Mutex<Option<Passcode>>,
     /// Pictures decoded, and skipped because the decoder was behind.
     shown: AtomicU64,
@@ -475,9 +477,8 @@ pub struct Play {
 }
 
 impl Play {
-    pub fn start(keys: &Keys, set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
-        let creds = SessionCreds::from_hex(&keys.regist_key, &keys.rp_key).map_err(|_| "The saved keys for this PS5 are damaged. Connect to it and choose “Pair again” under Play.".to_string())?;
-        let shared = Arc::new(Shared {
+    fn shared(set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Arc<Shared> {
+        Arc::new(Shared {
             set,
             machine,
             tell: Box::new(tell),
@@ -490,12 +491,18 @@ impl Play {
             video_came: Condvar::new(),
             sound: Mutex::default(),
             press: Mutex::default(),
+            seat: Mutex::default(),
             passcode: Mutex::default(),
             shown: AtomicU64::new(0),
             skipped: AtomicU64::new(0),
             decode_us: AtomicU32::new(0),
             failed: Mutex::default(),
-        });
+        })
+    }
+
+    pub fn start(keys: &Keys, set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
+        let creds = SessionCreds::from_hex(&keys.regist_key, &keys.rp_key).map_err(|_| "The saved keys for this PS5 are damaged. Connect to it and choose “Pair again” under Play.".to_string())?;
+        let shared = Self::shared(set, machine, tell);
         let (s, host) = (shared.clone(), keys.host.clone());
         let counted = Counted::new();
         let thread = spawn("rp-stream", move || {
@@ -503,6 +510,26 @@ impl Play {
             run(&s, &host, &creds)
         }).map_err(|e| format!("The Switch could not start another thread ({e})."))?;
         Ok(Play { shared, thread: Some(thread) })
+    }
+
+    /// The controller alone, with no picture and no sound: for a guest who looks at the TV.
+    /// The buttons go to `seat`; − and + together still ask for the menu.
+    pub fn solo(set: Settings, machine: Arc<dyn Machine>, seat: crate::guest::Feed, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
+        let shared = Self::shared(set, machine, tell);
+        *lock(&shared.seat) = Some(seat);
+        let s = shared.clone();
+        let counted = Counted::new();
+        let thread = spawn("pad-only", move || {
+            let _counted = counted;
+            hands(&s)
+        }).map_err(|e| format!("The Switch could not start another thread ({e})."))?;
+        Ok(Play { shared, thread: Some(thread) })
+    }
+
+    /// From now on the buttons go to this place as Player 2 to 4; `None`: to Remote Play's own
+    /// controller again, which is Player 1's.
+    pub fn seat(&self, seat: Option<crate::guest::Feed>) {
+        *lock(&self.shared.seat) = seat;
     }
 
     pub fn stop(&self) {
@@ -636,7 +663,7 @@ fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
     let mut waits = 0;
     let text = loop {
         (s.tell)(PlayEvent::Step("Asking the PS5".into()));
-        let mut sink = Sink { s, host, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0) };
+        let mut sink = Sink { s, host, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0), guest: false };
         let r = rp_stream::run_stream(host, creds, s.set.stream(), Duration::from_secs(48 * 3600), &mut sink);
         s.machine.rumble(0, 0);
         if s.stop.load(Relaxed) {
@@ -677,6 +704,25 @@ fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
     (s.tell)(PlayEvent::Ended(text));
 }
 
+/// The controller with no stream around it: read as often as Remote Play reads it.
+fn hands(s: &Arc<Shared>) {
+    let mut map = Mapper::new(&s.set);
+    let began = Instant::now();
+    while !s.stop.load(Relaxed) {
+        let t = began.elapsed();
+        let (states, ask) = map.feed(&s.machine.pad(), t.as_millis() as u64, t.as_micros() as u32, s.menu.load(Relaxed), || lock(&s.press).pop_front());
+        if let Some(seat) = lock(&s.seat).as_ref() {
+            states.into_iter().for_each(|st| seat.push(st));
+        }
+        if ask {
+            s.menu.store(true, Relaxed);
+            s.menu_asked.store(true, Relaxed);
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    (s.tell)(PlayEvent::Ended(None));
+}
+
 struct Sink<'a> {
     s: &'a Arc<Shared>,
     host: &'a str,
@@ -686,6 +732,8 @@ struct Sink<'a> {
     polled: Option<Instant>,
     size: (u32, u32),
     rumble: (u8, u8),
+    /// The buttons were last sent to a guest's place.
+    guest: bool,
 }
 
 impl StreamSink for Sink<'_> {
@@ -750,7 +798,21 @@ impl StreamSink for Sink<'_> {
             let t = now - self.began;
             let s = self.s;
             let (states, ask) = self.map.feed(&s.machine.pad(), t.as_millis() as u64, t.as_micros() as u32, s.menu.load(Relaxed), || lock(&s.press).pop_front());
-            self.queue.extend(states);
+            let seat = lock(&s.seat).clone();
+            if seat.is_some() != self.guest {
+                // Changing over: Player 1's controller is let go of, whatever was held; and
+                // the vibration is the other player's from now.
+                self.guest = seat.is_some();
+                self.queue.clear();
+                self.queue.push_back(ControllerState::default());
+                if std::mem::take(&mut self.rumble) != (0, 0) {
+                    s.machine.rumble(0, 0);
+                }
+            }
+            match seat {
+                Some(seat) => states.into_iter().for_each(|st| seat.push(st)),
+                None => self.queue.extend(states),
+            }
             if ask {
                 // Closed to the PS5 from this moment, not only once the menu is drawn.
                 s.menu.store(true, Relaxed);
@@ -761,7 +823,8 @@ impl StreamSink for Sink<'_> {
     }
 
     fn rumble(&mut self, l: u8, r: u8) {
-        if self.s.set.rumble && self.rumble != (l, r) {
+        // A guest feels their own controller (`guest`), not Player 1's.
+        if self.s.set.rumble && !self.guest && self.rumble != (l, r) {
             self.rumble = (l, r);
             self.s.machine.rumble(l, r);
         }

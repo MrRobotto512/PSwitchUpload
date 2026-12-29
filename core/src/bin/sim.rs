@@ -166,6 +166,31 @@ fn main() {
                     assert!(Instant::now() < end, "never came: {line}; showing: {:?}", app.dialog.as_ref().map(|d| (&d.title, &d.text)));
                 }
             }
+            // The place as a second player: `seat 2` waits until this Switch is Player 2, `seat none` until it is nobody.
+            "seat" => {
+                let want = rest.parse::<u8>().ok();
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    let now = app.seat().filter(|s| s.0 != 0 && !s.1).map(|s| s.0);
+                    if now == want {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "never came: {line}; it is {:?}", app.seat());
+                }
+            }
+            // What the PS5's extra controllers were sent (test/fakeps5/src/table.c) has a line that starts so: `pad2 pad 1 2000`.
+            "pad2" => {
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    let all = std::fs::read_to_string(std::env::var("PS5NX_PAD").unwrap()).unwrap_or_default();
+                    if all.lines().any(|l| l.starts_with(rest)) {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "never came: {line}; the controllers got:\n{all}");
+                }
+            }
             // Remote Play's switches on the PS5: `rp 0 1` is off for all, `rp 1 0` off for its user.
             "rp" => std::fs::write(std::env::var("PS5NX_RP").unwrap(), rest).unwrap(),
             // A saved PS5 shows under this name, `saved Den`; or none does, `saved !Den`. `linked Den`: the connected one.

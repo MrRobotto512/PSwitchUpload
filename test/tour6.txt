@@ -62,7 +62,7 @@ pad PLUS MINUS
 wait 150
 pad
 shown Remote Play
-press DOWN 5
+press UP
 press B
 game off
 settle
@@ -83,7 +83,7 @@ pad PLUS MINUS
 wait 150
 pad
 shown Remote Play
-press DOWN 5
+press UP
 press A
 game off
 settle

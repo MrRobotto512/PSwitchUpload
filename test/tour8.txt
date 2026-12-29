@@ -25,7 +25,7 @@ wait 600
 pad PLUS MINUS
 wait 150
 pad
-press DOWN 5
+press UP
 press B
 game off
 settle

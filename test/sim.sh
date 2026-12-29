@@ -25,11 +25,11 @@ echo hi > "$sd/日本語のファイル.txt"; echo hi > "$sd/notes.txt"
 for n in $(seq 60); do echo $n > "$work/ps5/data/log-$n.txt"; done
 head -c 88000000 /dev/urandom > "$work/ps5/data/Moon Garden/eboot.bin"
 mkdir -p "$sd/.x/out" "$sd/.x/state"
-FAKEPS5_RP="$sd/.x/state/rp" setsid "$target/fakeps5/release/fakeps5" "$work/ps5" "$sd/.x/state" ${FAKE_HELPER:+--helper} --port "$port" --loader-port $((port + 2)) 2> "$work/ps5.log" &
+FAKEPS5_RP="$sd/.x/state/rp" FAKEPS5_PAD="$sd/.x/state/pad" setsid "$target/fakeps5/release/fakeps5" "$work/ps5" "$sd/.x/state" ${FAKE_HELPER:+--helper} --port "$port" --loader-port $((port + 2)) 2> "$work/ps5.log" &
 ps5=$!
 sleep 0.7
 rc=0
-LIGHT_=${LIGHT:-}; PS5NX_PORT=$port PS5NX_IP=${PS5NX_IP:-127.0.0.77} PS5NX_RP=/.x/state/rp ${LIGHT_:+env LIGHT=1} chroot "$sd" /.x/sim /switch/ps5upload /.x/elf /.x/out "${fonts[@]}" < "$script" || rc=$?
+LIGHT_=${LIGHT:-}; PS5NX_PORT=$port PS5NX_IP=${PS5NX_IP:-127.0.0.77} PS5NX_RP=/.x/state/rp PS5NX_PAD=/.x/state/pad ${LIGHT_:+env LIGHT=1} chroot "$sd" /.x/sim /switch/ps5upload /.x/elf /.x/out "${fonts[@]}" < "$script" || rc=$?
 cp "$sd"/.x/out/*.png "$out"/ 2>/dev/null || true
 kill -9 -- -$ps5 2>/dev/null || true
 [ $rc = 0 ] || tail -5 "$work/ps5.log"
