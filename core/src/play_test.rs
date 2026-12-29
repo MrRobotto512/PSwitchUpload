@@ -120,19 +120,63 @@ fn lost_packets_are_rebuilt_and_a_keyframe_repairs_the_rest() {
     assert!(p.windows(2).all(|w| w[1].0 > w[0].0), "in order");
 }
 
-/// After a picture that never came, the next one shown is a whole one: none built on the gap.
+/// What the decoder was given, checked: after a picture that never came, the next one is a whole
+/// one or a repair built on a picture that was given. Returns how many gaps and repairs.
+fn nothing_built_on_a_gap(r: &Run) -> (usize, usize) {
+    let (p, repairs) = (r.bench.pictures.lock().unwrap().clone(), r.bench.repairs.lock().unwrap().clone());
+    let mut gaps = 0;
+    for (i, w) in p.windows(2).enumerate() {
+        let on = repairs.iter().find(|(n, _)| *n == w[1].0).map(|(_, on)| *on);
+        if w[1].0 == w[0].0 + 1 && on.is_none() {
+            continue;
+        }
+        gaps += 1;
+        // Among the sixteen the app remembers, and so the decoder still has.
+        let had = |on: u32| p[..=i].iter().rev().take(16).any(|(n, _)| *n == on);
+        assert!(w[1].1 || on.is_some_and(had), "picture {} after {} is built on one the decoder never had: {:?}", w[1].0, w[0].0, &p[i.saturating_sub(4)..=i + 1]);
+    }
+    (gaps, repairs.len())
+}
+
+/// The PS5 is told which frames were lost and repairs with a small picture built on an older
+/// one: the picture moves again without a whole new one.
 #[test]
-fn a_lost_picture_is_not_built_on() {
-    let mut r = go("127.0.0.44", Options { loss: 5, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
+fn a_lost_picture_is_repaired_with_a_small_one() {
+    let mut r = go("127.0.0.44", Options { loss: 9, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
     r.picture(8);
     r.wait(4000);
     r.stop();
     let (p, sent) = (r.bench.pictures.lock().unwrap().clone(), r.ps5.seen.frames.load(SeqCst));
-    let gaps = p.windows(2).filter(|w| w[1].0 != w[0].0 + 1).count();
+    let (gaps, repairs) = nothing_built_on_a_gap(&r);
+    eprintln!("repairs: {gaps} gaps, {repairs} repairs, {} of {sent} pictures", p.len());
     assert!(gaps > 0, "the test lost nothing: {} of {sent}", p.len());
-    assert!(p.windows(2).all(|w| w[1].0 == w[0].0 + 1 || w[1].1), "a picture after a gap that is not whole: {p:?}");
-    assert!(p.len() as u64 > sent / 3, "{} of {sent}", p.len());
-    assert!(r.bench.sharp.load(SeqCst));
+    assert!(repairs * 2 > gaps, "{repairs} repairs for {gaps} gaps");
+    assert!(p.len() as u64 > sent * 6 / 10, "{} of {sent}", p.len());
+    // Whole pictures were asked for now and then at most: when a repair was lost too.
+    let m = r.ps5.seen.messages.lock().unwrap().clone();
+    let (told, asked) = (m.iter().filter(|k| **k == kind::CORRUPTFRAME).count(), m.iter().filter(|k| **k == kind::IDRREQUEST).count());
+    assert!(told > 0 && asked * 2 < told, "{told} tellings, {asked} askings");
+    // Each telling starts right after the last picture the decoder was given.
+    let lost = r.ps5.seen.lost.lock().unwrap().clone();
+    assert!(lost.iter().all(|(a, b)| b.wrapping_sub(*a) < 0x8000), "{lost:?}");
+    assert!(lost.iter().filter(|(a, _)| p.iter().any(|(n, _)| *n as u16 == a.wrapping_sub(1))).count() * 10 >= lost.len() * 9, "{lost:?}");
+    assert!(r.bench.sharp.load(SeqCst) > 0);
+}
+
+/// A console that only helps with a whole picture: after three losses nothing is waited for.
+#[test]
+fn a_console_that_does_not_repair_is_asked_for_whole_pictures() {
+    let mut r = go("127.0.0.45", Options { loss: 9, no_repairs: true, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
+    r.picture(8);
+    r.wait(6000);
+    r.stop();
+    let (p, sent) = (r.bench.pictures.lock().unwrap().clone(), r.ps5.seen.frames.load(SeqCst));
+    let (gaps, repairs) = nothing_built_on_a_gap(&r);
+    let asked = r.ps5.seen.messages.lock().unwrap().iter().filter(|k| **k == kind::IDRREQUEST).count();
+    eprintln!("no repairs: {gaps} gaps, {} of {sent} pictures, {asked} askings", p.len());
+    assert!(gaps > 3 && repairs == 0, "{gaps} gaps, {repairs} repairs");
+    assert!(p.len() as u64 > sent / 4, "{} of {sent}", p.len());
+    assert!(asked >= gaps / 2, "{asked} askings for {gaps} gaps");
 }
 
 #[test]

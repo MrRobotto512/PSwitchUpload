@@ -21,9 +21,11 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
   through Tailscale, or whatever you set for each. The app changes over by itself, and offers a
   quick reconnect when you dock during a game
 - **A sharper small picture**: a picture smaller than the screen is enlarged along its edges, with
-  the upsampling of AMD's FidelityFX Super Resolution 1.0, instead of being stretched
-- **No smeared pictures**: when data is lost on the way, the last whole picture stays for a moment
-  instead of the broken ones that follow
+  the upsampling of AMD's FidelityFX Super Resolution 1.0, instead of being stretched; its edges
+  can be sharpened further in two steps
+- **No smeared pictures**: when data is lost on the way, the PS5 is told which pictures are gone
+  and repairs with a small picture built on an older one, as chiaki-ng has it do. The last clean
+  picture stays for that moment instead of the broken ones in between
 - **Wakes the PS5** from rest mode, when its power settings allow it
 - **Shows which PS5 is on**: each saved PS5 says on the first screen whether it is on, in rest mode,
   or reached through Tailscale
@@ -60,6 +62,7 @@ background stands where the game would be. On a Switch the lettering looks sligh
 | Updating from the app | Works on the same Switch, as NRO and as NSP | Download and checks tested; installing cannot be |
 | A second player | **Not tried yet** | Tested against ps5upload's own controller code |
 | The sharper small picture | **Not tried yet** | The shader's own text drawn on a computer |
+| Repairs after lost data | **Not tried yet** | Tested against a stand-in PS5 that repairs as chiaki-ng's code expects of a real one |
 | A direct link through Tailscale from a network with other Tailscale devices | **Not tried yet** | Its code's tests pass; no such network to try on |
 | File transfers | **Not tried yet** | Tested |
 
@@ -188,9 +191,9 @@ log says so.
 | Problem | Try |
 |---|---|
 | Black or broken picture | **Compatible picture** on the Play tab |
-| A picture that looks wrong only when it is smaller than the screen | Turn off **Sharper picture** on the Play tab |
+| A picture that looks wrong only when it is smaller than the screen | Set **Sharper picture** on the Play tab to Off. "Sharpened" and "sharpened more" make edges harder still; plain On is the mildest |
 | Stutter | A lower **Quality**, a smaller **Picture**, 30 frames per second, 5 GHz Wi-Fi, or a wired PS5 |
-| The picture stands still for a moment now and then | Data was lost on the way and the app waited for the next whole picture: a lower **Quality** loses less. **Hide broken pictures** off shows the smeared pictures in between instead |
+| The picture stands still for a moment now and then | Data was lost on the way and the app waited for the PS5's repair: a lower **Quality** loses less. The log counts both kinds in lines with `losses so far`: those the PS5 repaired with a small picture, and those a whole one had to be asked for. **Hide broken pictures** off shows the smeared pictures in between instead |
 | "Still finishing the last session" | Nothing: it tries again by itself |
 | Remote Play is off on the PS5 | **Remote Play** on the Play tab shows it and turns it on. "Not for this user" means the PS5 reports no permission for the signed-in user |
 | The PS5 refuses the Switch | **Pair again** on the Play tab |
@@ -250,6 +253,7 @@ some with small changes noted at the top: in `core/src`, `app_gen.rs`, `ddp.rs`,
 - ps5upload's tailnet core in `tailnet/` (GPL-3.0-or-later), which ports protocol code of [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause) and wireguard-go (MIT) to C: see [tailnet/NOTICE](tailnet/NOTICE). With it, in `third_party/`: [lwIP](https://savannah.nongnu.org/projects/lwip/) (BSD-3-Clause), [BearSSL](https://www.bearssl.org/) (MIT), [Monocypher](https://monocypher.org) (CC0-1.0 or BSD-2-Clause)
 - [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library) (MIT): the sign-in link as a picture
 - AMD FidelityFX Super Resolution 1.0 (MIT, [LICENSES/FSR1-MIT.txt](LICENSES/FSR1-MIT.txt)): its edge-adaptive upsampling, rewritten in `shim/shaders/sharp.frag`
+- [akira](https://github.com/chiaki-ng/akira), AGPL-3.0: in that shader, reading four texels at a time and leaving flat ground to plain stretching. `core/src/rp_stream/refs.rs` is after chiaki-ng's `bitstream.c` and `videoreceiver.c`
 - FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC), rustls (Apache-2.0, ISC or MIT), Mozilla's root certificates by way of webpki-roots (CDLA-Permissive-2.0)
 
 Not made or approved by Sony, Nintendo or the ps5upload project.

@@ -1438,7 +1438,7 @@ impl App {
             ("Motion", "Aim by tilting, in games that can", on(s.motion)),
             ("Statistics", "Speed and losses in a corner of the game", on(s.stats)),
             ("Compatible picture", "For a black or broken picture; a little slower", on(s.compatible)),
-            ("Sharper picture", "A picture smaller than the screen is enlarged along its edges", on(s.sharp)),
+            ("Sharper picture", "A picture smaller than the screen is enlarged along its edges", ["Off", "On", "On, sharpened", "On, sharpened more"][usize::from(s.sharp_level())].into()),
             ("Hide broken pictures", "After lost data the last whole picture stays for a moment", on(s.hold)),
             ("Remote Play", "The switch in the PS5's own settings. Turn it on from here", match self.play_switch {
                 Some(Switch::On) => "On",
@@ -1497,7 +1497,7 @@ impl App {
             8 => s.motion ^= true,
             9 => s.stats ^= true,
             10 => s.compatible ^= true,
-            11 => s.sharp ^= true,
+            11 => s.set_sharp_level((s.sharp_level() + if up { 1 } else { 3 }) % 4),
             12 => s.hold ^= true,
             _ => return,
         }

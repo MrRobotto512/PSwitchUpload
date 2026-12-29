@@ -48,8 +48,8 @@ uint32_t ps5nx_ip(void);
 uint32_t ps5nx_link(void);
 void ps5nx_log(const char *line);
 int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible);
-// A picture smaller than the screen is enlarged along its edges (not 0), or stretched.
-void ps5nx_video_sharp(int on);
+// A picture smaller than the screen: 0 stretched, 1 enlarged along its edges, 2 sharpened too, 3 more.
+void ps5nx_video_sharp(int level);
 int ps5nx_video(const uint8_t *au, size_t len);
 void ps5nx_video_close(void);
 int ps5nx_audio_open(uint32_t rate, uint32_t channels, uint32_t frame);

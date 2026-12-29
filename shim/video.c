@@ -22,7 +22,7 @@ static Mutex g_gpu, g_pic;
 static CondVar g_came;
 static AVFrame *g_newest;    // decoded, not shown yet
 static bool g_copy;          // pictures are copied instead of mapped
-static bool g_sharp = true;  // smaller pictures are enlarged along their edges
+static int g_sharp = 1;      // smaller pictures: 0 stretched, 1 enlarged along their edges, 2 and 3 sharpened too
 
 // ---- the decoder
 
@@ -98,7 +98,7 @@ int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible) {
     return 0;
 }
 
-void ps5nx_video_sharp(int on) { __atomic_store_n(&g_sharp, on != 0, __ATOMIC_RELAXED); }
+void ps5nx_video_sharp(int level) { __atomic_store_n(&g_sharp, level < 0 ? 0 : level > 3 ? 3 : level, __ATOMIC_RELAXED); }
 
 // Hands the picture in g_out to the drawing thread.
 static int hand_over(void) {
@@ -371,9 +371,9 @@ static void rows(uint8_t *to, const uint8_t *from, int stride, uint32_t w, uint3
     for (uint32_t y = 0; y < h; y++) memcpy(to + y * w, from + (ptrdiff_t)y * stride, w);
 }
 
-typedef struct { float r[4], g[4], b[4], part[4], cpart[4], size[4]; } Constants;
+typedef struct { float r[4], g[4], b[4], part[4], cpart[4], size[4], opt[4]; } Constants;
 
-static void constants(Constants *k, const AVFrame *f, float stored_w, float stored_h) {
+static void constants(Constants *k, const AVFrame *f, float stored_w, float stored_h, int sharp) {
     float kr = 0.2126f, kb = 0.0722f;
     if (f->colorspace == AVCOL_SPC_SMPTE170M || f->colorspace == AVCOL_SPC_BT470BG) kr = 0.299f, kb = 0.114f;
     if (f->colorspace == AVCOL_SPC_BT2020_NCL) kr = 0.2627f, kb = 0.0593f;
@@ -386,6 +386,7 @@ static void constants(Constants *k, const AVFrame *f, float stored_w, float stor
         // Colour sits on every second column's own place, not between two.
         {0.5f / stored_w, 0, (f->width - 1) / stored_w, (f->height - 1) / stored_h},
         {(float)f->width, (float)f->height, 1 / stored_w, 1 / stored_h},
+        {sharp >= 3 ? 1.0f : sharp == 2 ? 0.5f : 0, 0, 0, 0},
     };
 }
 
@@ -426,6 +427,7 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
     dkCmdBufAddMemory(g_cmd, g_cmd_mem, slot * CMD, CMD);
     bool picture = false;
     Constants k;
+    int sharp = __atomic_load_n(&g_sharp, __ATOMIC_RELAXED);
     av_frame_free(&g_shown[slot]);
     if (g_now && g_now->format == AV_PIX_FMT_NVTEGRA) {
         Map *m = map(g_now);
@@ -433,7 +435,7 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
             g_shown[slot] = av_frame_clone(g_now);
             describe(slot, TEX_LUMA, &m->luma);
             describe(slot, TEX_CHROMA, &m->chroma);
-            constants(&k, g_now, (float)g_now->linesize[0], (float)((g_now->data[1] - g_now->data[0]) / g_now->linesize[0]));
+            constants(&k, g_now, (float)g_now->linesize[0], (float)((g_now->data[1] - g_now->data[0]) / g_now->linesize[0]), sharp);
             picture = true;
         } else if (!__atomic_exchange_n(&g_copy, true, __ATOMIC_RELAXED)) {
             ps5nx_log("showing copies of the pictures instead");
@@ -446,7 +448,7 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
         copy_to(at + pw * ph, &g_tex[slot][1], pw / 2, ph / 2);
         describe(slot, TEX_LUMA, &g_tex[slot][0]);
         describe(slot, TEX_CHROMA, &g_tex[slot][1]);
-        constants(&k, g_now, MAX_W, MAX_H);
+        constants(&k, g_now, MAX_W, MAX_H, sharp);
         picture = true;
     }
     if (overlay && changed) {
@@ -487,10 +489,11 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
     dkCmdBufBindSamplerDescriptorSet(g_cmd, gpu_at(D_SAMPLERS), 1);
     if (picture) {
         // A picture with fewer lines than the screen: enlarged along its edges when asked.
-        bool edges = g_has_edges && __atomic_load_n(&g_sharp, __ATOMIC_RELAXED) && (uint32_t)g_now->height < h;
-        if (g_said_edges != (int)edges) {
-            g_said_edges = edges;
-            LOG("picture %dx%d on %ux%u: %s", g_now->width, g_now->height, w, h, edges ? "enlarged along its edges" : (uint32_t)g_now->height < h ? "stretched" : "as it is");
+        bool edges = g_has_edges && sharp && (uint32_t)g_now->height < h;
+        if (g_said_edges != (edges ? sharp : 0)) {
+            g_said_edges = edges ? sharp : 0;
+            LOG("picture %dx%d on %ux%u: %s%s", g_now->width, g_now->height, w, h, edges ? "enlarged along its edges" : (uint32_t)g_now->height < h ? "stretched" : "as it is",
+                !edges || sharp < 2 ? "" : sharp == 2 ? ", sharpened" : ", sharpened more");
         }
         DkShader const *sh[] = {&g_vert, edges ? &g_edges : &g_video};
         DkResHandle t[] = {dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_LUMA, 0), dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_CHROMA, 0)};

@@ -96,6 +96,7 @@ until You are Player 2
 press DOWN
 press B
 free
+wait 150
 pad PLUS MINUS
 wait 150
 pad

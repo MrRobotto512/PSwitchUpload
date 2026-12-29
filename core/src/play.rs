@@ -16,6 +16,7 @@ use crate::app::key;
 use crate::rp_regist::PairResult;
 use crate::rp_session::SessionCreds;
 use crate::rp_stream::feedback::{MotionSample, TOUCHPAD_H, TOUCHPAD_W};
+use crate::rp_stream::refs::{Chain, Verdict};
 use crate::rp_stream::{self, button, guard, AudioHeader, Codec, ControllerState, LiveStats, Passcode, Progress, StreamConfig, StreamSink};
 
 // ---- what is kept on the SD card
@@ -122,6 +123,8 @@ pub struct Settings {
     pub compatible: bool,
     /// A picture smaller than the screen is enlarged along its edges, not just stretched.
     pub sharp: bool,
+    /// And its edges sharpened beyond that: 1 some, 2 more. Version 0.6.0 does not know it.
+    pub sharpen: u8,
     /// After lost data the last whole picture stays until the next whole one, instead of the
     /// smeared ones in between.
     pub hold: bool,
@@ -131,11 +134,18 @@ pub const RATES: [u32; 10] = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { video: Video::default(), by_label: false, rumble: true, motion: true, stats: false, compatible: false, sharp: true, hold: true }
+        Settings { video: Video::default(), by_label: false, rumble: true, motion: true, stats: false, compatible: false, sharp: true, sharpen: 0, hold: true }
     }
 }
 
 impl Settings {
+    /// What the Switch's side is told (`Machine::sharp`).
+    pub fn sharp_level(&self) -> u8 {
+        if self.sharp { 1 + self.sharpen.min(2) } else { 0 }
+    }
+    pub fn set_sharp_level(&mut self, level: u8) {
+        (self.sharp, self.sharpen) = (level > 0, level.saturating_sub(1).min(2));
+    }
     fn stream(&self) -> StreamConfig {
         self.video.stream()
     }
@@ -262,9 +272,9 @@ pub const RSTICK: u32 = 0x8000;
 pub trait Machine: Send + Sync {
     /// A decoder for a picture of this size. False: there is none.
     fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool;
-    /// How the next pictures are enlarged when they are smaller than the screen: along their
-    /// edges (`true`), or stretched.
-    fn sharp(&self, _on: bool) {}
+    /// How the next pictures are enlarged when they are smaller than the screen: 0 stretched,
+    /// 1 along their edges, 2 sharpened as well, 3 sharpened more.
+    fn sharp(&self, _level: u8) {}
     /// One access unit: how many pictures came out, or an error.
     fn video(&self, au: &[u8]) -> Result<u32, i32>;
     fn video_close(&self);
@@ -752,7 +762,7 @@ fn run(s: &Arc<Shared>, host: &str, creds: &SessionCreds) {
     let mut waits = 0;
     let text = loop {
         (s.tell)(PlayEvent::Step("Asking the PS5".into()));
-        let mut sink = Sink { s, host, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0), guest: false };
+        let mut sink = Sink { s, host, map: Mapper::new(&s.set), queue: VecDeque::new(), began: Instant::now(), polled: None, size: (0, 0), rumble: (0, 0), guest: false, chain: Chain::default(), started: false, gap: None, rtt_ms: 50.0, small: 0, whole: 0, said: (0, 0), at_once: false };
         let r = rp_stream::run_stream(host, creds, s.set.stream(), Duration::from_secs(48 * 3600), &mut sink);
         s.machine.rumble(0, 0);
         if s.stop.load(Relaxed) {
@@ -823,6 +833,73 @@ struct Sink<'a> {
     rumble: (u8, u8),
     /// The buttons were last sent to a guest's place.
     guest: bool,
+    /// Which pictures went to the decoder, and so which later ones are clean.
+    chain: Chain,
+    started: bool,
+    /// Since when no clean picture has come after a loss.
+    gap: Option<Instant>,
+    rtt_ms: f64,
+    /// Losses the PS5 repaired with a small picture, and those a whole one was asked for.
+    small: u32,
+    whole: u32,
+    said: (u32, u32),
+    /// The PS5 sent no small repairs: a whole picture is asked for with every loss.
+    at_once: bool,
+}
+
+/// After this many losses in a row that no small picture repaired, no more are waited for.
+const NO_REPAIRS: u32 = 3;
+
+impl Sink<'_> {
+    /// How long a small repair may take to come: the way there and back, and the PS5's own time.
+    fn repair_wait(&self) -> Duration {
+        Duration::from_millis((2.0 * self.rtt_ms + 150.0).clamp(250.0, 700.0) as u64)
+    }
+
+    /// Pictures after a loss are held, and the PS5 is left to repair with a small picture.
+    fn repairs(&self) -> bool {
+        self.s.set.hold && !self.at_once && self.chain.reads()
+    }
+
+    /// One picture; `index`: the PS5's number for it.
+    fn frame(&mut self, au: &[u8], index: Option<u16>) -> bool {
+        let s = self.s;
+        let key = is_key(au, s.hevc.load(Relaxed));
+        let mut v = lock(&s.video);
+        if v.units.len() >= MOST_QUEUED {
+            // Too slow for a moment: skip to a whole picture rather than fall behind.
+            s.skipped.fetch_add(v.units.len() as u64, Relaxed);
+            v.units.clear();
+            s.want_key.store(true, Relaxed);
+        }
+        if s.want_key.load(Relaxed) {
+            if !key {
+                s.skipped.fetch_add(1, Relaxed);
+                return true;
+            }
+            s.want_key.store(false, Relaxed);
+            // What the decoder was given before is not known for certain.
+            self.chain.forget();
+        } else if let (true, true, Some(i)) = (s.set.hold, self.started, index) {
+            match self.chain.judge(au, i, key) {
+                // Built on a picture that never came whole: it would be smeared.
+                Verdict::Smeared => {
+                    s.skipped.fetch_add(1, Relaxed);
+                    self.gap.get_or_insert_with(Instant::now);
+                    return true;
+                }
+                Verdict::Repair => self.small += 1,
+                Verdict::Whole | Verdict::Next => {}
+            }
+        }
+        if let Some(i) = index {
+            self.chain.show(i);
+        }
+        (self.started, self.gap) = (true, None);
+        v.units.push_back(au.to_vec());
+        s.video_came.notify_one();
+        lock(&s.failed).is_none()
+    }
 }
 
 impl StreamSink for Sink<'_> {
@@ -838,36 +915,47 @@ impl StreamSink for Sink<'_> {
                 step("Waiting for the picture");
             }
             Progress::FirstFrame(n) => crate::sys::log(&format!("Remote Play: first frame, {n} bytes")),
-            Progress::Stats(l) => self.stats(l),
+            Progress::Stats(l) => {
+                self.rtt_ms = l.console_rtt_ms.unwrap_or(self.rtt_ms);
+                self.stats(l);
+                if self.said != (self.small, self.whole) {
+                    self.said = (self.small, self.whole);
+                    crate::sys::log(&format!("Remote Play: losses so far: {} repaired by the PS5 with a small picture, {} waited for a whole one", self.small, self.whole));
+                }
+            }
             Progress::SessionId | Progress::Bang => {}
         }
     }
 
     fn video(&mut self, au: &[u8], header: bool) -> bool {
         if header {
+            self.chain.header(self.s.hevc.load(Relaxed), au);
+            if !self.chain.reads() {
+                crate::sys::log("Remote Play: the stream's header is not one the app reads: after a loss it asks for a whole picture");
+            }
             let mut v = lock(&self.s.video);
             v.units.clear();
             v.open = Some((au.to_vec(), self.size.0, self.size.1));
             self.s.video_came.notify_one();
             return true;
         }
-        let mut v = lock(&self.s.video);
-        if v.units.len() >= MOST_QUEUED {
-            // Too slow for a moment: skip to a whole picture rather than fall behind.
-            self.s.skipped.fetch_add(v.units.len() as u64, Relaxed);
-            v.units.clear();
-            self.s.want_key.store(true, Relaxed);
+        self.frame(au, None)
+    }
+
+    fn video_frame(&mut self, au: &[u8], index: u16) -> bool {
+        self.frame(au, Some(index))
+    }
+
+    fn keyframe_on_loss(&mut self) -> bool {
+        !self.repairs()
+    }
+
+    fn lost_from(&mut self, from: u16) -> u16 {
+        // The frames since the last one shown were not shown either: built on a lost one.
+        match self.chain.last().map(|g| g.wrapping_add(1)) {
+            Some(first) if self.s.set.hold && from.wrapping_sub(first) < 0x8000 => first,
+            _ => from,
         }
-        if self.s.want_key.load(Relaxed) {
-            if !is_key(au, self.s.hevc.load(Relaxed)) {
-                self.s.skipped.fetch_add(1, Relaxed);
-                return true;
-            }
-            self.s.want_key.store(false, Relaxed);
-        }
-        v.units.push_back(au.to_vec());
-        self.s.video_came.notify_one();
-        lock(&self.s.failed).is_none()
     }
 
     fn settle(&mut self, cfg: StreamConfig) -> StreamConfig {
@@ -892,9 +980,14 @@ impl StreamSink for Sink<'_> {
     }
 
     fn video_lost(&mut self, _from: u16, _to: u16) {
-        // The pictures after a lost one are built on it: shown, they are smeared until the next
-        // whole one, which the stream has asked the PS5 for.
-        if self.s.set.hold {
+        if !self.s.set.hold {
+            return;
+        }
+        // The pictures after a lost one are built on it: shown, they are smeared. The PS5 was
+        // told which are gone and repairs with a small picture built on an older one, which
+        // `frame` lets through; where it cannot, the next whole picture is waited for.
+        self.gap.get_or_insert_with(Instant::now);
+        if !self.repairs() {
             self.s.want_key.store(true, Relaxed);
         }
     }
@@ -951,6 +1044,14 @@ impl StreamSink for Sink<'_> {
         self.s.stop.load(Relaxed)
     }
     fn wants_keyframe(&mut self) -> bool {
+        // No small repair came in the time one takes: a whole picture, then.
+        if self.gap.is_some_and(|t| t.elapsed() > self.repair_wait()) && !self.s.want_key.swap(true, Relaxed) {
+            self.whole += 1;
+            if self.whole >= NO_REPAIRS && self.small == 0 && !self.at_once {
+                self.at_once = true;
+                crate::sys::log(&format!("Remote Play: the PS5 repaired none of {NO_REPAIRS} losses with a small picture: a whole one is asked for with every loss from now on"));
+            }
+        }
         self.s.want_key.load(Relaxed)
     }
     fn passcode_needed(&mut self, retry: bool) {
@@ -1033,7 +1134,7 @@ fn decode(s: &Shared) {
             if opened {
                 s.machine.video_close();
             }
-            s.machine.sharp(s.set.sharp);
+            s.machine.sharp(s.set.sharp_level());
             opened = s.machine.video_open(s.hevc.load(Relaxed), w, hh, s.set.compatible);
             if !opened {
                 *lock(&s.failed) = Some("The Switch could not start its video decoder. Close other programs, or open PS5Upload in title mode (hold R while opening a game), then try again.".into());
@@ -1124,6 +1225,13 @@ mod tests {
         assert_eq!(*s.video(true), Video::docked());
         // Neither did it know of playing away, or of the two that came with it.
         assert_eq!((s.away.clone(), s.settings.sharp, s.settings.hold), (Video::away(), true, true));
+        // Sharpening came with 0.6.1; turned off, 0.6.0 still reads a picture that is not enlarged along its edges.
+        assert_eq!(s.settings.sharp_level(), 1);
+        for level in 0..=3 {
+            s.settings.set_sharp_level(level);
+            assert_eq!((s.settings.sharp_level(), s.settings.sharp), (level, level > 0));
+        }
+        s.settings.set_sharp_level(1);
         assert!(s.settings.by_label && !s.settings.rumble && s.settings.stats && s.keys("10.0.0.2").is_some());
         s.video_mut(true).mbps = 30;
         // And 0.2.0 still finds its own in the new file.

@@ -32,6 +32,7 @@ pub mod mic;
 pub mod orientation;
 pub mod pad_pace;
 pub mod proto;
+pub mod refs;
 pub mod takion;
 pub mod video;
 
@@ -795,6 +796,18 @@ pub trait StreamSink {
     /// Frames `from..=to` (16-bit, wrapping) will never come: the frames after them may show
     /// damage until the next keyframe, which the stream asks the console for.
     fn video_lost(&mut self, _from: u16, _to: u16) {}
+    /// Whether a whole new picture is asked for with every loss (as it always was). False:
+    /// the console is only told which frames were lost, and repairs the picture with a small
+    /// one built on an older picture; [`StreamSink::wants_keyframe`] then asks for a whole one
+    /// when that does not come.
+    fn keyframe_on_loss(&mut self) -> bool {
+        true
+    }
+    /// Frames from `from` on were lost: the first frame to tell the console of, which is an
+    /// earlier one when the frames before `from` were not shown either.
+    fn lost_from(&mut self, from: u16) -> u16 {
+        from
+    }
     /// The console answered, so the way to it is known (its own address, or a tailnet): the
     /// last word on what to ask it for. May wait a moment; the console's slot is not taken yet.
     fn settle(&mut self, cfg: StreamConfig) -> StreamConfig {
@@ -1464,12 +1477,15 @@ pub fn run_stream(
                         }
                     }
                     video::Output::Lost { from, to } => {
+                        // Everything since the last picture that was shown, as chiaki-ng tells it.
+                        let first = sink.lost_from(from);
                         sink.video_lost(from, to);
                         // Tell the console which frames are gone, and ask for a
                         // keyframe so the picture repairs itself quickly.
-                        takion.send_message(2, &proto::corrupt_frame(from, to))?;
-                        if last_idr
-                            .is_none_or(|t: Instant| t.elapsed() > Duration::from_millis(500))
+                        takion.send_message(2, &proto::corrupt_frame(first, to))?;
+                        if sink.keyframe_on_loss()
+                            && last_idr
+                                .is_none_or(|t: Instant| t.elapsed() > Duration::from_millis(500))
                         {
                             last_idr = Some(Instant::now());
                             takion.send_message(2, &proto::bare(proto::kind::IDRREQUEST))?;

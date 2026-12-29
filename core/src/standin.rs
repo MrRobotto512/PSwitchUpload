@@ -22,7 +22,8 @@ pub const PIN: u32 = 12345678;
 pub const ACCOUNT: &str = "iHdmVUQzIhE=";
 pub const REGIST_HEX: &str = "3161326233633464"; // "1a2b3c4d"
 pub const RP_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
-pub const HEADER: &[u8] = &[0, 0, 0, 1, 0x67, 0x64, 0, 0, 0, 1, 0x68, 0xee];
+/// Parameters as `refs::write::header_h264(0)` writes them, then a picture's.
+pub const HEADER: &[u8] = &[0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0xff, 0, 0, 0, 1, 0x68, 0xee];
 
 #[derive(Default)]
 pub struct Seen {
@@ -34,6 +35,8 @@ pub struct Seen {
     pub wrong_passcodes: AtomicU32,
     pub frames: AtomicU64,
     pub errors: Mutex<Vec<String>>,
+    /// The frames it was told were lost: the first and the last of each telling.
+    pub lost: Mutex<Vec<(u16, u16)>>,
 }
 
 #[derive(Clone, Default)]
@@ -46,6 +49,9 @@ pub struct Options {
     pub in_use: u32,
     /// Ends the stream itself after this many pictures.
     pub quit_after: Option<u64>,
+    /// Told of lost frames, it does not repair with a small picture built on an older one,
+    /// as a PS5 does: only a whole picture that is asked for helps.
+    pub no_repairs: bool,
 }
 
 pub struct Console {
@@ -92,23 +98,51 @@ pub fn picture(n: u32, key: bool, size: usize) -> Vec<u8> {
     v
 }
 
+/// Picture `n` as a repair after a loss: built on the picture `back` before the one before it,
+/// which its first bytes say as a PS5's H.264 does.
+pub fn repair(n: u32, back: u32, size: usize) -> Vec<u8> {
+    let mut v = crate::rp_stream::refs::write::built_h264(0, n & 15, back);
+    v.extend([21, 14, 7, 0].map(|k| (n >> k) as u8 | 0x80));
+    let mut x = n.wrapping_mul(2_654_435_761) | 1;
+    while v.len() < size {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        v.push(x as u8 | 1);
+    }
+    v
+}
+
 fn picture_size(n: u32, key: bool, kbps: u32, fps: u32) -> usize {
     let mean = kbps as usize * 125 / fps as usize;
     if key { mean * 4 } else { mean / 2 + (n as usize * 7919) % mean }
 }
 
 /// Checks a unit that came out at the other end.
-pub fn check_picture(au: &[u8], kbps: u32, fps: u32) -> Result<(u32, bool), String> {
+/// The picture's number, whether it is a whole one, and for a repair the number of the picture
+/// it is built on.
+pub fn check_picture(au: &[u8], kbps: u32, fps: u32) -> Result<(u32, bool, Option<u32>), String> {
+    use crate::rp_stream::refs::{slice, Slice};
     let au = au.strip_prefix(HEADER).unwrap_or(au);
-    if au.len() < 9 {
+    if au.len() < 12 {
         return Err(format!("{} bytes", au.len()));
     }
-    let n = au[6..9].iter().fold(0u32, |n, b| n << 7 | u32::from(b & 0x7f));
+    let number = |b: &[u8]| b.iter().fold(0u32, |n, b| n << 7 | u32::from(b & 0x7f));
+    // A repair says in its first bytes what it is built on, where the others have their number.
+    if au[4] == 0x41 && au[5] & 0x60 == 0x60 {
+        let n = number(&au[9..12]);
+        let Some(Slice::Built(Some(back))) = slice(false, 0, au) else { return Err(format!("repair {n}: its first bytes are not read")) };
+        if au != repair(n, back, picture_size(n, false, kbps, fps)) || back == 0 || back >= n {
+            return Err(format!("repair {n} ({back} back, {} bytes) is damaged", au.len()));
+        }
+        return Ok((n, false, Some(n - back - 1)));
+    }
+    let n = number(&au[6..9]);
     let key = au[4] == 0x65;
     if au != picture(n, key, picture_size(n, key, kbps, fps)) {
         return Err(format!("picture {n} (key {key}, {} bytes) is damaged", au.len()));
     }
-    Ok((n, key))
+    Ok((n, key, None))
 }
 impl Console {
     /// Answers on `ip` (each test takes its own 127.x address).
@@ -583,6 +617,8 @@ impl Stream<'_> {
         let mut heard = Instant::now();
         let (mut n, mut packet, mut sound, mut key, mut rng) = (0u32, 0u16, 0u16, true, 0x9e37_79b9u32);
         let mut ready = false;
+        // The first frame it was told is lost, until the picture is repaired.
+        let mut lost: Option<u16> = None;
         while !self.s.stop.load(SeqCst) {
             if heard.elapsed() > Duration::from_secs(3) {
                 return Err("nothing was heard for 3 s".into());
@@ -597,6 +633,14 @@ impl Stream<'_> {
                         match kind {
                             kind::STREAMINFOACK => ready = true,
                             kind::IDRREQUEST => key = true,
+                            kind::CORRUPTFRAME => {
+                                let p = get_bytes(&f, 6).and_then(|b| proto::fields(b).ok()).unwrap_or_default();
+                                let range = (get_u(&p, 1).unwrap_or(0) as u16, get_u(&p, 2).unwrap_or(0) as u16);
+                                self.s.seen.lost.lock().unwrap().push(range);
+                                if !self.s.o.no_repairs {
+                                    lost.get_or_insert(range.0);
+                                }
+                            }
                             kind::DISCONNECT => return Ok(()),
                             _ => {}
                         }
@@ -633,7 +677,12 @@ impl Stream<'_> {
                 self.data(0, &proto::disconnect("Server shutting down"));
                 return Ok(());
             }
-            let au = picture(n, key, picture_size(n, key, kbps, fps));
+            // A repair is built on the last picture before the lost ones, if that is not too old.
+            let back = lost.take().map(|first| (n as u16).wrapping_sub(first)).filter(|b| !key && (1..=15).contains(b));
+            let au = match back {
+                Some(b) => repair(n, u32::from(b), picture_size(n, false, kbps, fps)),
+                None => picture(n, key, picture_size(n, key, kbps, fps)),
+            };
             key = false;
             const UNIT: usize = 1300;
             let mut units: Vec<Vec<u8>> = au.chunks(UNIT - 2).map(|c| {
@@ -684,9 +733,11 @@ pub struct Bench {
     pub kbps: AtomicU32,
     pub fps: u32,
     pub opened: Mutex<Vec<(bool, u32, u32, bool)>>,
-    /// Whether smaller pictures were to be enlarged along their edges, as last asked.
-    pub sharp: AtomicBool,
+    /// How smaller pictures were to be enlarged, as last asked (`Settings::sharp_level`).
+    pub sharp: AtomicU32,
     pub pictures: Mutex<Vec<(u32, bool)>>,
+    /// The repairs among them: the picture, and the one it is built on.
+    pub repairs: Mutex<Vec<(u32, u32)>>,
     pub damaged: Mutex<Vec<String>>,
     pub sounds: Mutex<Vec<Option<u16>>>,
     pub audio: Mutex<Option<(u32, u32, u32)>>,
@@ -709,8 +760,8 @@ impl Machine for Bench {
         self.opened.lock().unwrap().push((hevc, w, h, compatible));
         true
     }
-    fn sharp(&self, on: bool) {
-        self.sharp.store(on, SeqCst);
+    fn sharp(&self, level: u8) {
+        self.sharp.store(level.into(), SeqCst);
     }
     fn video(&self, au: &[u8]) -> Result<u32, i32> {
         if self.blind.load(SeqCst) {
@@ -721,7 +772,12 @@ impl Machine for Bench {
             self.damaged.lock().unwrap().push("the first picture came without the header".into());
         }
         match check_picture(au, self.kbps.load(SeqCst), self.fps) {
-            Ok(p) => self.pictures.lock().unwrap().push(p),
+            Ok((n, key, on)) => {
+                self.pictures.lock().unwrap().push((n, key));
+                if let Some(on) = on {
+                    self.repairs.lock().unwrap().push((n, on));
+                }
+            }
             Err(e) => self.damaged.lock().unwrap().push(e),
         }
         Ok(1)
