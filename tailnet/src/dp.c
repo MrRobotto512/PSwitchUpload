@@ -35,6 +35,17 @@
 #define DISCO_PING_INTERVAL_MS 5000
 #define PING_TIMEOUT_MS 5000
 #define RESTUN_MS 23000
+/* A peer that stays relayed although both sides keep asking for a direct path: said in the
+ * log every STUCK_NOTE_MS; and after STUCK_MS the UDP port is given up for another one, twice
+ * at most, as a network's translator may have this port tied up for another device behind it
+ * (stock clients all like 41641) or in a stale mapping. */
+#define STUCK_NOTE_MS 15000
+#define STUCK_NOTE_MAX_MS 120000
+#define STUCK_MS 12000
+#define STUCK_REBINDS 2
+#define REBIND_GAP_MS 20000
+/* "In use": our side sent it data this recently. */
+#define DATA_RECENT_MS 5000
 /* Nobody talking to us: Go stops its periodic re-STUN altogether once idle for 45 s
  * (magicsock shouldDoPeriodicReSTUNLocked); we keep a slow one so the endpoints control
  * hands out do not go stale. A netcheck is ~1-4 STUN packets per region. */
@@ -75,6 +86,12 @@ typedef struct {
 	uint64_t tx_bytes, rx_bytes;
 	tn_path reported;
 	tn_ep4 reported_ep;
+	/* Since the last pong: pings sent, call-me-maybes heard, when the count began and when
+	 * it was last written down, and ports given up over it. */
+	uint32_t pings_out, cmm_in;
+	int64_t stuck_since, stuck_noted, stuck_note_gap;
+	uint8_t rebinds;
+	int64_t last_data_tx; /* when our side last sent it a packet of its own (not a keepalive) */
 } dp_peer;
 
 typedef struct {
@@ -129,6 +146,9 @@ struct tn_dp {
 	uint32_t n_rules, cap_rules;
 	uint8_t filter_known;
 	int paused;
+	uint8_t nat_said;           /* what the log last said of the public port: 1 the same everywhere, 2 not */
+	uint8_t port_new;           /* the next udp_open takes another port than d->port */
+	int64_t rebound_at;
 	int64_t udp_retry_at, last_wall_check, wall_off, last_tick;
 	int64_t last_poll_fail_log; /* rate-limits the "poll failed" line */
 	long down_seen;             /* the network-down episode (c->down_seq) already logged */
@@ -180,6 +200,12 @@ static int udp_open(tn_ctx *c, tn_dp *d)
 	tn_sock_setint(fd, SOL_SOCKET, SO_RCVBUF, 1 << 20);
 	tn_sock_setint(fd, SOL_SOCKET, SO_SNDBUF, 1 << 20);
 	uint16_t want = d->port ? d->port : (c->cfg.udp_port ? c->cfg.udp_port : DEFAULT_UDP_PORT);
+	if (d->port_new) {
+		uint8_t r[2];
+		tn_random(r, 2);
+		want = (uint16_t)(20000 + (((uint32_t)r[0] << 8 | r[1]) % 40000));
+		d->port_new = 0;
+	}
 	if (tn_sock_bind(fd, 0, want) != 0 && tn_sock_bind(fd, 0, 0) != 0) {
 		/* (port taken: any port works, only the type-4 endpoint guess suffers) */
 		tn_sock_close(fd);
@@ -747,6 +773,10 @@ static void send_ping(tn_ctx *c, tn_dp *d, dp_peer *p, dp_ep *e)
 	memcpy(pt + 14, d->dkeys.node_pub, 32);
 	e->ping_sent = e->last_ping = d->now;
 	e->ping_us = mono_us();
+	if (!p->pings_out++) {
+		p->stuck_since = p->stuck_noted = d->now;
+		p->stuck_note_gap = STUCK_NOTE_MS;
+	}
 	dp_src to = {.ep = e->ep};
 	disco_send(c, d, p, &to, pt, sizeof pt);
 }
@@ -842,6 +872,8 @@ static void handle_disco(tn_ctx *c, tn_dp *d, const uint8_t *pkt, size_t n, cons
 			e->lat_us = (int32_t)rtt_us;
 			e->last_pong = d->now;
 			e->ping_sent = 0;
+			p->pings_out = p->cmm_in = 0;
+			p->rebinds = 0;
 			/* betterAddr, simplified: lower RTT by more than 1%, or the current
 			 * best has gone quiet (endpoint.go:2064-2150). */
 			int adopt = p->best < 0 || (int)i == p->best || !trusted(d, p) ||
@@ -872,6 +904,7 @@ static void handle_disco(tn_ctx *c, tn_dp *d, const uint8_t *pkt, size_t n, cons
 		ep_compact(p);
 		tn_logf(c, 2, "disco: call-me-maybe from %s (%d endpoints)", p->name, (m - 2) / 18);
 		p->last_active = d->now;
+		p->cmm_in++;
 		discover(c, d, p);
 		break;
 	}
@@ -932,6 +965,8 @@ static int wg_send(tn_ctx *c, tn_dp *d, dp_peer *p, const uint8_t *pkt, size_t n
 		return TN_E_TOOBIG; /* never past buf2 when sealed, or past a staging slot */
 	tn_wg_keypair *kp = tn_wg_send_keypair(&p->wg, d->now);
 	p->last_active = d->now;
+	if (n)
+		p->last_data_tx = d->now;
 	if (!trusted(d, p) && d->now - p->last_full_ping >= DISCO_PING_INTERVAL_MS)
 		discover(c, d, p);
 	if (!kp) {
@@ -1320,6 +1355,11 @@ static void eps_update(tn_ctx *c, tn_dp *d)
 	if (n != d->n_eps || memcmp(eps, d->eps, n * sizeof *eps)) {
 		char b[24];
 		tn_logf(c, 1, "endpoints: %u (first %s)", n, n ? ep_str(eps[0], b) : "-");
+		/* Peers that are still looking for us hear of the new ones at the next tick, not
+		 * after the rest of a ping interval. */
+		for (uint32_t i = 0; i < d->n_peers; i++)
+			if (d->peers[i].used && !trusted(d, &d->peers[i]))
+				d->peers[i].last_cmm = d->peers[i].last_full_ping = 0;
 	}
 	d->n_eps = n;
 	memset(d->eps, 0, sizeof d->eps);
@@ -1420,6 +1460,26 @@ static void netcheck_finish(tn_ctx *c, tn_dp *d)
 	d->home_lat_us = old_us >= 0 && home == d->home && home != best ? old_us : (home == best ? best_us : -1);
 	memcpy(d->mapped, mapped, nm * sizeof *mapped);
 	d->n_mapped = nm;
+	/* How this network translates our port, which decides whether a peer elsewhere can find us. */
+	uint32_t kinds = 0;
+	for (uint32_t i = 0; i < nm; i++) {
+		int seen = 0;
+		for (uint32_t k = 0; k < i; k++)
+			seen |= ep_eq(mapped[k], mapped[i]);
+		kinds += !seen;
+	}
+	uint8_t nat = kinds > 1 ? 2 : (kinds == 1 && nm > 1 ? 1 : 0);
+	if (nat && nat != d->nat_said) {
+		char b[24];
+		if (nat == 2)
+			tn_logf(c, 0, "netcheck: this network shows port %u as %u different public addresses (the first %s) to "
+				"%u servers: a direct path to a device elsewhere may not come about", d->port, kinds,
+				ep_str(mapped[0], b), nm);
+		else
+			tn_logf(c, 0, "netcheck: public address %s for port %u, the same to all %u servers", ep_str(mapped[0], b),
+				d->port, nm);
+		d->nat_said = nat;
+	}
 	eps_update(c, d);
 }
 
@@ -1561,6 +1621,50 @@ int32_t tn_dp_peer_path(tn_ctx *c, uint32_t addr)
 	return r > 0 ? r : -1;
 }
 
+/* A peer in use whose session stays relayed although both sides keep trying for a direct
+ * path: written down, and after a while tried from another UDP port. Relayed traffic goes on
+ * meanwhile (DERP is TCP). A direct path to another peer would break for a few seconds, so
+ * with one of those in use nothing is changed. dp_mu held. */
+static void stuck(tn_ctx *c, tn_dp *d, dp_peer *p)
+{
+	if (trusted(d, p) || p->reported != TN_PATH_DERP || !p->pings_out || d->udp < 0 ||
+	    d->now - p->last_data_tx >= DATA_RECENT_MS)
+		return;
+	if (d->now - p->stuck_noted >= p->stuck_note_gap) {
+		p->stuck_noted = d->now;
+		p->stuck_note_gap = p->stuck_note_gap * 2 > STUCK_NOTE_MAX_MS ? STUCK_NOTE_MAX_MS : p->stuck_note_gap * 2;
+		tn_logf(c, 1, "disco: %s: still relayed after %lld s: %u pings to %u addresses without an answer, %u "
+			"call-me-maybes heard, from port %u", p->name, (long long)((d->now - p->stuck_since) / 1000),
+			p->pings_out, (unsigned)p->n_ep, p->cmm_in, d->port);
+	}
+	if (p->cmm_in < 2 || p->pings_out < 4 || p->rebinds >= STUCK_REBINDS || d->now - p->stuck_since < STUCK_MS ||
+	    (d->rebound_at && d->now - d->rebound_at < REBIND_GAP_MS))
+		return;
+	for (uint32_t i = 0; i < d->n_peers; i++) {
+		const dp_peer *o = &d->peers[i];
+		if (o->used && o != p && trusted(d, o) && o->last_data_tx && d->now - o->last_data_tx < 2 * DATA_RECENT_MS)
+			return;
+	}
+	p->rebinds++;
+	p->pings_out = p->cmm_in = 0;
+	d->rebound_at = d->now;
+	d->port_new = 1;
+	tn_logf(c, 0, "disco: no direct path to %s from port %u: trying another port (%u of %u)", p->name, d->port,
+		(unsigned)p->rebinds, (unsigned)STUCK_REBINDS);
+	udp_close(d);
+	d->udp_retry_at = 0;
+	d->nc_running = 0;
+	d->nc_next = 0;
+	d->nat_said = 0;
+	for (uint32_t i = 0; i < d->n_peers; i++)
+		if (d->peers[i].used) {
+			uint32_t po = d->peers[i].pings_out, ci = d->peers[i].cmm_in;
+			disco_reset(&d->peers[i]);
+			d->peers[i].pings_out = &d->peers[i] == p ? 0 : po;
+			d->peers[i].cmm_in = &d->peers[i] == p ? 0 : ci;
+		}
+}
+
 static int any_active(const tn_dp *d)
 {
 	for (uint32_t i = 0; i < d->n_peers; i++)
@@ -1659,6 +1763,7 @@ static void tick(tn_ctx *c, tn_dp *d)
 							  p->best_lat_us > GOOD_ENOUGH_US);
 			if (want_full)
 				discover(c, d, p);
+			stuck(c, d, p);
 		}
 		emit_path(c, d, p);
 	}

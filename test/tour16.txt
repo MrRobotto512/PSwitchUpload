@@ -21,6 +21,7 @@ shot a1-you-are
 press B
 pad2 pad 1 10000
 free
+wait 150
 shot a2-controller
 pad A
 pad2 pad 1 2000
@@ -36,7 +37,7 @@ pad2 delete 1
 seat none
 settle
 # Now with the picture: Remote Play is paired and turned on first.
-press DOWN 11
+press DOWN 13
 press A
 until Turn on Remote Play
 press A
@@ -68,6 +69,8 @@ shot a5-you-are-over-game
 press DOWN
 press B
 free
+# A moment with no button down, as a person leaves it: the game takes buttons again after it.
+wait 150
 pad Y
 pad2 pad 2 8000
 pad

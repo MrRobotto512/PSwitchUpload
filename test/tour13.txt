@@ -57,6 +57,8 @@ wait 13000
 press A
 game on
 wait 4000
+# Through Tailscale: the away settings, not the handheld ones.
+asked 960 hevc 4000 2
 pad PLUS MINUS
 wait 150
 pad

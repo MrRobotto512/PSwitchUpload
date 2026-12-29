@@ -183,6 +183,19 @@ pub fn init(dir: &Path, name: &str, tails: impl IntoIterator<Item = (String, Ipv
     }
 }
 
+/// The UDP port this device's Tailscale uses, new at each start. Not 41641, which every stock
+/// Tailscale client asks for: behind one router only one device can have that port towards a
+/// given peer, and the other one's direct path to that peer then never comes about (seen at a
+/// workplace with a PC on the same Tailscale network: every stream went through a relay).
+fn own_port() -> u16 {
+    let mut b = [0u8; 2];
+    match getrandom::fill(&mut b) {
+        Ok(()) => 20000 + u16::from_be_bytes(b) % 40000,
+        // 0: the core's own choice.
+        Err(_) => 0,
+    }
+}
+
 fn start(a: &'static Away) -> Result<(), String> {
     if CLOSING.load(Ordering::SeqCst) {
         return Err("the app is closing".into());
@@ -200,6 +213,7 @@ fn start(a: &'static Away) -> Result<(), String> {
         hostname: a.name.clone(),
         os: crate::tailnet::os_name().into(),
         verbose: if crate::sys::debug() { 2 } else { 1 },
+        udp_port: own_port(),
         ..Default::default()
     };
     let node = Node::start(&cfg, |e| match e {

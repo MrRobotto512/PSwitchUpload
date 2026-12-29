@@ -27,7 +27,7 @@ fn go(ip: &str, o: Options, set: Settings) -> Run {
     let ps5 = Console::start(ip, o);
     let bench = Bench::new(set.video.mbps * 1000, if set.video.fps30 { 30 } else { 60 });
     let (tx, rx) = channel();
-    let play = Play::start(&keys(ip), set, bench.clone(), move |e| drop(tx.send(e))).unwrap();
+    let play = Play::start(&keys(ip), set, Video::away(), bench.clone(), move |e| drop(tx.send(e))).unwrap();
     Run { ps5, bench, play: Some(play), rx }
 }
 
@@ -108,7 +108,8 @@ fn a_session_shows_every_picture_plays_the_sound_and_passes_the_buttons() {
 
 #[test]
 fn lost_packets_are_rebuilt_and_a_keyframe_repairs_the_rest() {
-    let mut r = go("127.0.0.32", Options { loss: 5, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
+    // As before version 0.6.0: the pictures between a loss and the next whole one are shown too.
+    let mut r = go("127.0.0.32", Options { loss: 5, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, hold: false, ..Default::default() });
     r.picture(8);
     r.wait(4000);
     r.stop();
@@ -117,6 +118,21 @@ fn lost_packets_are_rebuilt_and_a_keyframe_repairs_the_rest() {
     assert!(r.ps5.seen.messages.lock().unwrap().contains(&kind::IDRREQUEST));
     assert!(p.iter().filter(|(_, k)| *k).count() > 1, "a new keyframe came");
     assert!(p.windows(2).all(|w| w[1].0 > w[0].0), "in order");
+}
+
+/// After a picture that never came, the next one shown is a whole one: none built on the gap.
+#[test]
+fn a_lost_picture_is_not_built_on() {
+    let mut r = go("127.0.0.44", Options { loss: 5, ..Default::default() }, Settings { video: Video { p1080: true, hevc: false, mbps: 15, ..Default::default() }, ..Default::default() });
+    r.picture(8);
+    r.wait(4000);
+    r.stop();
+    let (p, sent) = (r.bench.pictures.lock().unwrap().clone(), r.ps5.seen.frames.load(SeqCst));
+    let gaps = p.windows(2).filter(|w| w[1].0 != w[0].0 + 1).count();
+    assert!(gaps > 0, "the test lost nothing: {} of {sent}", p.len());
+    assert!(p.windows(2).all(|w| w[1].0 == w[0].0 + 1 || w[1].1), "a picture after a gap that is not whole: {p:?}");
+    assert!(p.len() as u64 > sent / 3, "{} of {sent}", p.len());
+    assert!(r.bench.sharp.load(SeqCst));
 }
 
 #[test]
@@ -180,7 +196,7 @@ fn a_console_that_is_busy_is_asked_again_and_a_wait_can_be_given_up() {
     r.stop();
     // Right after it: the PS5 needs a moment, which can be cancelled at once.
     let (tx, rx) = channel();
-    r.play = Some(Play::start(&keys("127.0.0.36"), Settings::default(), r.bench.clone(), move |e| drop(tx.send(e))).unwrap());
+    r.play = Some(Play::start(&keys("127.0.0.36"), Settings::default(), Video::away(), r.bench.clone(), move |e| drop(tx.send(e))).unwrap());
     r.rx = rx;
     r.until(3, |e| matches!(e, PlayEvent::Step(t) if t.contains("still finishing")).then_some(()));
     let t = Instant::now();
@@ -197,7 +213,7 @@ fn the_end_is_explained() {
     r.healthy();
     // Nobody there at all.
     let (tx, rx) = channel();
-    let _p = Play::start(&Keys { host: "127.0.0.38".into(), ..keys("127.0.0.37") }, Settings::default(), r.bench.clone(), move |e| drop(tx.send(e))).unwrap();
+    let _p = Play::start(&Keys { host: "127.0.0.38".into(), ..keys("127.0.0.37") }, Settings::default(), Video::away(), r.bench.clone(), move |e| drop(tx.send(e))).unwrap();
     let end = rx.iter().find_map(|e| if let PlayEvent::Ended(t) = e { t } else { None }).unwrap();
     assert!(end.contains("does not answer"), "{end}");
 }

@@ -9,7 +9,7 @@ use crate::client::{join, Client, Console, Entry, Event, Hardware, Presence, Ps5
 use crate::discover::Found;
 use crate::gfx::Rect;
 use crate::guest::{Seat, SeatEvent};
-use crate::play::{Machine, Play, PlayEvent, Saved, Video, RATES};
+use crate::play::{For, Machine, Play, PlayEvent, Saved, Video, LINES, RATES};
 use crate::portal::{Scene, CLOSE, OPEN, SWIRL};
 use crate::rp_stream::button;
 use crate::update::{newer, Release, VERSION};
@@ -264,6 +264,8 @@ struct Playing {
     host: String,
     /// What the PS5 was asked for.
     video: Video,
+    /// The PS5 is reached through Tailscale: `video` is the away settings.
+    away: bool,
     /// Whether the person was asked about the other settings since the dock last changed.
     asked: bool,
     /// Starts again as soon as it has ended.
@@ -373,7 +375,8 @@ pub struct App {
     pub docked: bool,
     docked_at: u64,
     /// Whose settings the Play tab shows.
-    pub play_docked: bool,
+    /// Whose picture settings the Play tab shows.
+    pub play_for: For,
     /// Remote Play in the settings of the PS5 the app is connected to, once known.
     pub play_switch: Option<Switch>,
     overlaid: bool,
@@ -442,7 +445,7 @@ impl App {
             playing: None,
             docked: false,
             docked_at: 0,
-            play_docked: false,
+            play_for: For::Handheld,
             play_switch: None,
             overlaid: false,
             updating: None,
@@ -464,7 +467,7 @@ impl App {
         let step = i.ms.saturating_sub(self.ms).min(50) as f32;
         self.ms = i.ms;
         if i.docked != self.docked {
-            (self.docked, self.docked_at, self.play_docked) = (i.docked, i.ms, i.docked);
+            (self.docked, self.docked_at, self.play_for) = (i.docked, i.ms, if i.docked { For::Docked } else { For::Handheld });
             if let Some(p) = &mut self.playing {
                 if std::mem::take(&mut p.asked) && self.dialog.as_ref().is_some_and(|d| d.choices.iter().any(|c| matches!(c.then, Then::Reconnect))) {
                     self.dialog = None;
@@ -1408,14 +1411,25 @@ impl App {
         self.saved_play.save(&self.client.inner.cfg.dir);
     }
 
+    /// What the running session asked the PS5 for.
+    pub fn asked(&self) -> Option<&Video> {
+        self.playing.as_ref().filter(|p| !p.solo).map(|p| &p.video)
+    }
+
     /// The settings: name, what it is for, and what it is now.
-    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 12] {
+    pub fn play_rows(&self) -> [(&'static str, &'static str, String); 14] {
         let s = &self.saved_play.settings;
-        let v = self.saved_play.video(self.play_docked);
+        let v = self.saved_play.video_for(self.play_for);
         let on = |v: bool| if v { "On" } else { "Off" }.to_string();
+        let (whose, now) = match self.play_for {
+            For::Handheld => ("Handheld", !self.docked),
+            For::Docked => ("Docked", self.docked),
+            For::Away => ("Away from home", false),
+        };
+        let about = if self.play_for == For::Away { "The next four rows, whenever the PS5 is reached through Tailscale" } else { "The next four rows. In the dock the app changes over by itself" };
         [
-            ("Settings for", "The next four rows. In the dock the app changes over by itself", format!("{}{}", if self.play_docked { "Docked" } else { "Handheld" }, if self.play_docked == self.docked { " (now)" } else { "" })),
-            ("Picture", "1080p is sharper, mostly on a TV, and needs a better connection", if v.p1080 { "1080p" } else { "720p" }.into()),
+            ("Settings for", about, format!("{whose}{}", if now { " (now)" } else { "" })),
+            ("Picture", "Larger is sharper and needs a better connection", format!("{}p", v.lines())),
             ("Frames per second", "30 is easier on a weak connection", if v.fps30 { "30" } else { "60" }.into()),
             ("Quality", "Lower it when the picture stutters", format!("{} Mbps", v.mbps)),
             ("Video format", "H.265 looks better at the same rate", if v.hevc { "H.265" } else { "H.264" }.into()),
@@ -1424,6 +1438,8 @@ impl App {
             ("Motion", "Aim by tilting, in games that can", on(s.motion)),
             ("Statistics", "Speed and losses in a corner of the game", on(s.stats)),
             ("Compatible picture", "For a black or broken picture; a little slower", on(s.compatible)),
+            ("Sharper picture", "A picture smaller than the screen is enlarged along its edges", on(s.sharp)),
+            ("Hide broken pictures", "After lost data the last whole picture stays for a moment", on(s.hold)),
             ("Remote Play", "The switch in the PS5's own settings. Turn it on from here", match self.play_switch {
                 Some(Switch::On) => "On",
                 Some(Switch::Off) => "Off",
@@ -1454,15 +1470,20 @@ impl App {
 
     fn set_play(&mut self, up: bool) {
         if self.play_cur == 1 {
-            self.play_docked ^= true;
+            let all = [For::Handheld, For::Docked, For::Away];
+            let at = all.iter().position(|f| *f == self.play_for).unwrap_or(0);
+            self.play_for = all[(at + if up { 1 } else { all.len() - 1 }) % all.len()];
             return;
         }
-        let v = self.saved_play.video_mut(self.play_docked);
+        let v = self.saved_play.video_for_mut(self.play_for);
         match self.play_cur {
-            2 => v.p1080 ^= true,
+            2 => {
+                let at = LINES.iter().position(|l| *l == v.lines()).unwrap_or(2);
+                v.set_lines(LINES[(at + if up { 1 } else { LINES.len() - 1 }) % LINES.len()]);
+            }
             3 => v.fps30 ^= true,
             4 => {
-                let at = RATES.iter().position(|r| *r == v.mbps).unwrap_or(2);
+                let at = RATES.iter().position(|r| *r == v.mbps).unwrap_or(6);
                 v.mbps = RATES[(at + if up { 1 } else { RATES.len() - 1 }) % RATES.len()];
             }
             5 => v.hevc ^= true,
@@ -1476,6 +1497,8 @@ impl App {
             8 => s.motion ^= true,
             9 => s.stats ^= true,
             10 => s.compatible ^= true,
+            11 => s.sharp ^= true,
+            12 => s.hold ^= true,
             _ => return,
         }
         self.save_play();
@@ -1483,7 +1506,16 @@ impl App {
 
     /// The settings that go with the dock are not the ones the game came with.
     fn other_video(&self) -> bool {
-        self.playing.as_ref().is_some_and(|p| p.picture && p.shut.is_none() && p.video != *self.saved_play.video(self.docked))
+        self.playing.as_ref().is_some_and(|p| p.picture && p.shut.is_none() && p.video != *self.saved_play.video_for(self.for_now(p.away)))
+    }
+
+    /// Whose picture settings a session uses that is reached through Tailscale (`away`) or not.
+    fn for_now(&self, away: bool) -> For {
+        match (away, self.docked) {
+            (true, _) => For::Away,
+            (_, true) => For::Docked,
+            _ => For::Handheld,
+        }
     }
 
     /// The Switch went into the dock or out of it during a game. The size of the picture is
@@ -1496,7 +1528,7 @@ impl App {
         let Some(p) = self.playing.as_mut().filter(|p| !p.asked && p.open >= OPEN) else { return };
         p.asked = true;
         let v = self.saved_play.video(self.docked);
-        let text = format!("The settings for {} are {} at {} Mbps. Changing to them takes a short reconnect; the game on the PS5 goes on.", if self.docked { "the dock" } else { "handheld" }, if v.p1080 { "1080p" } else { "720p" }, v.mbps);
+        let text = format!("The settings for {} are {}. Changing to them takes a short reconnect; the game on the PS5 goes on.", if self.docked { "the dock" } else { "handheld" }, v.words());
         self.question(if self.docked { "The Switch is docked" } else { "The Switch is out of the dock" }, text, vec![choice("Reconnect", Then::Reconnect), choice("Keep playing", Then::Nothing)]);
         // Whoever is pressing buttons in the game keeps playing.
         if let Some(d) = &mut self.dialog {
@@ -1528,7 +1560,8 @@ impl App {
         v.extend(buttons);
         v.push(choice(stats, Then::Stats));
         if self.other_video() {
-            v.push(choice(if self.docked { "Reconnect with the docked settings" } else { "Reconnect with the handheld settings" }, Then::Reconnect));
+            let away = self.playing.as_ref().is_some_and(|p| p.away);
+            v.push(choice(if away { "Reconnect with the changed settings" } else if self.docked { "Reconnect with the docked settings" } else { "Reconnect with the handheld settings" }, Then::Reconnect));
         }
         // Whose controller the buttons are. Below what was always there, which keeps its place.
         match seat {
@@ -1578,7 +1611,7 @@ impl App {
         match Play::solo(set, self.machine.clone(), seat.feed(), move |e| drop(tx.send(Event::Play(no, e)))) {
             Ok(play) => {
                 let seat = Seated { seat, no: self.seat_no, player: 0, greet: true, waiting: false, over: false, said: None };
-                self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat: Some(seat), solo: true });
+                self.playing = Some(Playing { play, host, video, away: false, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat: Some(seat), solo: true });
                 self.busy("Joining as a second player", "", Then::StopPlay);
             }
             Err(t) => self.tell("Could not join", t),
@@ -1658,6 +1691,10 @@ impl App {
             PlayEvent::Passcode(again) => {
                 let text = if again { "That passcode was not right." } else { "The PS5's user has a passcode of four digits." };
                 self.question("Passcode", text, vec![choice("Enter the passcode", Then::EnterPasscode), choice("Cancel", Then::NoPasscode)]);
+            }
+            PlayEvent::Away => {
+                p.away = true;
+                p.video = self.saved_play.away.clone();
             }
             PlayEvent::Picture => {
                 p.came = self.ms;
@@ -2076,11 +2113,11 @@ impl App {
                 let video = set.video.clone();
                 self.play_no += 1;
                 let no = self.play_no;
-                match Play::start(&k, set, self.machine.clone(), move |e| drop(tx.send(Event::Play(no, e)))) {
+                match Play::start(&k, set, self.saved_play.away.clone(), self.machine.clone(), move |e| drop(tx.send(Event::Play(no, e)))) {
                     Ok(play) => {
                         let seat = carry.filter(|s| !s.over);
                         play.seat(seat.as_ref().map(|s| s.seat.feed()));
-                        self.playing = Some(Playing { play, host, video, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat, solo: false });
+                        self.playing = Some(Playing { play, host, video, away: false, asked: false, again: false, picture: false, stats: String::new(), name, open: 0.0, came: 0, began: self.ms, pictures: 0, shut: None, ended: None, seat, solo: false });
                     }
                     Err(t) => self.tell("Remote Play did not start", t),
                 }

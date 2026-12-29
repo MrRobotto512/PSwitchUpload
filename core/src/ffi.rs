@@ -74,6 +74,7 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
     use crate::play::{Machine, Pad};
     extern "C" {
         fn ps5nx_video_open(hevc: i32, w: u32, h: u32, compatible: i32) -> i32;
+        fn ps5nx_video_sharp(on: i32);
         fn ps5nx_video(au: *const u8, len: usize) -> i32;
         fn ps5nx_video_close();
         fn ps5nx_audio_open(rate: u32, channels: u32, frame: u32) -> i32;
@@ -88,6 +89,9 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
     impl Machine for Switch {
         fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool {
             unsafe { ps5nx_video_open(hevc.into(), w, h, compatible.into()) == 0 }
+        }
+        fn sharp(&self, on: bool) {
+            unsafe { ps5nx_video_sharp(on.into()) }
         }
         fn video(&self, au: &[u8]) -> Result<u32, i32> {
             let r = unsafe { ps5nx_video(au.as_ptr(), au.len()) };

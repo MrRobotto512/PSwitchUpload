@@ -362,7 +362,7 @@ fn play(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     c.label(r.x + 82.0, r.mid_y() + 18.0, 18.0, 0xffffff, sub);
     hits.push((r, Hit::Item(0)));
     let rows = app.play_rows();
-    let h = 38.0;
+    let h = 33.0;
     let card = rect(r.x, r.bottom() + 12.0, r.w, h * rows.len() as f32 + 8.0);
     c.round(card, 14.0, t.surface);
     for (i, (name, about, value)) in rows.iter().enumerate() {

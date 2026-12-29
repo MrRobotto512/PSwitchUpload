@@ -28,19 +28,83 @@ pub struct Video {
     pub fps30: bool,
     pub mbps: u32,
     pub hevc: bool,
+    /// Smaller than 720p: 1 is 540p, 2 is 360p. Versions before 0.6.0 do not know it and read
+    /// 720p.
+    pub small: u8,
 }
 
 impl Default for Video {
     fn default() -> Self {
-        Video { p1080: false, fps30: false, mbps: 10, hevc: false }
+        Video { p1080: false, fps30: false, mbps: 10, hevc: false, small: 0 }
     }
 }
+
+/// The pictures a PS5 sends, by their lines.
+pub const LINES: [u32; 4] = [360, 540, 720, 1080];
 
 impl Video {
     /// For a TV, until the person changes it.
     pub fn docked() -> Self {
-        Video { p1080: true, fps30: false, mbps: 20, hevc: true }
+        Video { p1080: true, fps30: false, mbps: 20, hevc: true, small: 0 }
     }
+
+    /// Through Tailscale, until the person changes it: a picture that gets through an ordinary
+    /// connection away from home whole, which matters more there than its size.
+    pub fn away() -> Self {
+        Video { p1080: false, fps30: false, mbps: 4, hevc: true, small: 1 }
+    }
+
+    pub fn lines(&self) -> u32 {
+        match (self.p1080, self.small) {
+            (true, _) => 1080,
+            (_, 1) => 540,
+            (_, 2) => 360,
+            _ => 720,
+        }
+    }
+
+    pub fn set_lines(&mut self, lines: u32) {
+        (self.p1080, self.small) = match lines {
+            1080 => (true, 0),
+            540 => (false, 1),
+            360 => (false, 2),
+            _ => (false, 0),
+        };
+    }
+
+    /// As the settings and the game's menu name it: "540p at 4 Mbps".
+    pub fn words(&self) -> String {
+        format!("{}p at {} Mbps", self.lines(), self.mbps)
+    }
+
+    pub fn stream(&self) -> StreamConfig {
+        let (width, height) = match self.lines() {
+            1080 => (1920, 1080),
+            540 => (960, 540),
+            360 => (640, 360),
+            _ => (1280, 720),
+        };
+        StreamConfig {
+            width,
+            height,
+            fps: if self.fps30 { 30 } else { 60 },
+            bitrate_kbps: self.mbps.clamp(1, 50) * 1000,
+            codec: if self.hevc { Codec::H265 } else { Codec::H264 },
+            wake: true,
+            mic: false,
+            dualsense: false,
+            keyboard: false,
+        }
+    }
+}
+
+/// Whose picture settings: the Switch in the hands, in the dock, or anywhere when the PS5 is
+/// reached through Tailscale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    Handheld,
+    Docked,
+    Away,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,30 +120,24 @@ pub struct Settings {
     pub stats: bool,
     /// Copies every picture instead of showing the decoder's memory.
     pub compatible: bool,
+    /// A picture smaller than the screen is enlarged along its edges, not just stretched.
+    pub sharp: bool,
+    /// After lost data the last whole picture stays until the next whole one, instead of the
+    /// smeared ones in between.
+    pub hold: bool,
 }
 
-pub const RATES: [u32; 6] = [5, 8, 10, 15, 20, 30];
+pub const RATES: [u32; 10] = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { video: Video::default(), by_label: false, rumble: true, motion: true, stats: false, compatible: false }
+        Settings { video: Video::default(), by_label: false, rumble: true, motion: true, stats: false, compatible: false, sharp: true, hold: true }
     }
 }
 
 impl Settings {
     fn stream(&self) -> StreamConfig {
-        let (width, height) = if self.video.p1080 { (1920, 1080) } else { (1280, 720) };
-        StreamConfig {
-            width,
-            height,
-            fps: if self.video.fps30 { 30 } else { 60 },
-            bitrate_kbps: self.video.mbps.clamp(2, 50) * 1000,
-            codec: if self.video.hevc { Codec::H265 } else { Codec::H264 },
-            wake: true,
-            mic: false,
-            dualsense: false,
-            keyboard: false,
-        }
+        self.video.stream()
     }
 }
 
@@ -111,16 +169,32 @@ impl Keys {
 pub struct Saved {
     pub settings: Settings,
     pub docked: Video,
+    /// Through Tailscale, in the hands or in the dock.
+    pub away: Video,
     pub consoles: Vec<Keys>,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { settings: Settings::default(), docked: Video::docked(), consoles: Vec::new() }
+        Saved { settings: Settings::default(), docked: Video::docked(), away: Video::away(), consoles: Vec::new() }
     }
 }
 
 impl Saved {
+    pub fn video_for(&self, f: For) -> &Video {
+        match f {
+            For::Handheld => &self.settings.video,
+            For::Docked => &self.docked,
+            For::Away => &self.away,
+        }
+    }
+    pub fn video_for_mut(&mut self, f: For) -> &mut Video {
+        match f {
+            For::Handheld => &mut self.settings.video,
+            For::Docked => &mut self.docked,
+            For::Away => &mut self.away,
+        }
+    }
     pub fn video(&self, docked: bool) -> &Video {
         if docked { &self.docked } else { &self.settings.video }
     }
@@ -188,6 +262,9 @@ pub const RSTICK: u32 = 0x8000;
 pub trait Machine: Send + Sync {
     /// A decoder for a picture of this size. False: there is none.
     fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool;
+    /// How the next pictures are enlarged when they are smaller than the screen: along their
+    /// edges (`true`), or stretched.
+    fn sharp(&self, _on: bool) {}
     /// One access unit: how many pictures came out, or an error.
     fn video(&self, au: &[u8]) -> Result<u32, i32>;
     fn video_close(&self);
@@ -427,6 +504,8 @@ pub enum PlayEvent {
     Step(String),
     /// The PS5 asks for its user's passcode; `true`: the last one was wrong.
     Passcode(bool),
+    /// The PS5 is reached through Tailscale: this session asks for the away settings.
+    Away,
     /// The first picture is ready.
     Picture,
     Stats(String),
@@ -436,6 +515,8 @@ pub enum PlayEvent {
 
 /// Pictures waiting for the decoder: more means it cannot keep up.
 const MOST_QUEUED: usize = 5;
+/// How long a start through Tailscale waits for the two devices to find each other directly.
+const DIRECT_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct Pictures {
@@ -445,6 +526,10 @@ struct Pictures {
 
 struct Shared {
     set: Settings,
+    /// What is asked for instead of `set.video` when the PS5 is reached through Tailscale.
+    away: Video,
+    /// The stream is H.265: settled when the session knows its way to the PS5.
+    hevc: AtomicBool,
     machine: Arc<dyn Machine>,
     tell: Box<dyn Fn(PlayEvent) + Send + Sync>,
     stop: AtomicBool,
@@ -477,9 +562,11 @@ pub struct Play {
 }
 
 impl Play {
-    fn shared(set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Arc<Shared> {
+    fn shared(set: Settings, away: Video, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Arc<Shared> {
         Arc::new(Shared {
+            hevc: AtomicBool::new(set.video.hevc),
             set,
+            away,
             machine,
             tell: Box::new(tell),
             stop: AtomicBool::new(false),
@@ -500,9 +587,11 @@ impl Play {
         })
     }
 
-    pub fn start(keys: &Keys, set: Settings, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
+    /// `away`: what to ask for instead of `set.video` when the PS5 turns out to be reached
+    /// through Tailscale.
+    pub fn start(keys: &Keys, set: Settings, away: Video, machine: Arc<dyn Machine>, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
         let creds = SessionCreds::from_hex(&keys.regist_key, &keys.rp_key).map_err(|_| "The saved keys for this PS5 are damaged. Connect to it and choose “Pair again” under Play.".to_string())?;
-        let shared = Self::shared(set, machine, tell);
+        let shared = Self::shared(set, away, machine, tell);
         let (s, host) = (shared.clone(), keys.host.clone());
         let counted = Counted::new();
         let thread = spawn("rp-stream", move || {
@@ -515,7 +604,7 @@ impl Play {
     /// The controller alone, with no picture and no sound: for a guest who looks at the TV.
     /// The buttons go to `seat`; − and + together still ask for the menu.
     pub fn solo(set: Settings, machine: Arc<dyn Machine>, seat: crate::guest::Feed, tell: impl Fn(PlayEvent) + Send + Sync + 'static) -> Result<Play, String> {
-        let shared = Self::shared(set, machine, tell);
+        let shared = Self::shared(set, Video::away(), machine, tell);
         *lock(&shared.seat) = Some(seat);
         let s = shared.clone();
         let counted = Counted::new();
@@ -770,7 +859,7 @@ impl StreamSink for Sink<'_> {
             self.s.want_key.store(true, Relaxed);
         }
         if self.s.want_key.load(Relaxed) {
-            if !is_key(au, self.s.set.video.hevc) {
+            if !is_key(au, self.s.hevc.load(Relaxed)) {
                 self.s.skipped.fetch_add(1, Relaxed);
                 return true;
             }
@@ -779,6 +868,35 @@ impl StreamSink for Sink<'_> {
         v.units.push_back(au.to_vec());
         self.s.video_came.notify_one();
         lock(&self.s.failed).is_none()
+    }
+
+    fn settle(&mut self, cfg: StreamConfig) -> StreamConfig {
+        if !crate::away::is_away(self.host) {
+            return cfg;
+        }
+        // Device to device the picture comes whole; through a relay much of it is lost. The two
+        // devices usually find each other within a second or two of the first word.
+        let until = Instant::now() + DIRECT_WAIT;
+        let relayed = || crate::route::via(self.host) == crate::route::Via::TailnetRelayed;
+        if relayed() {
+            (self.s.tell)(PlayEvent::Step("Looking for a direct link to the PS5".into()));
+            while relayed() && Instant::now() < until && !self.s.stop.load(Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let v = &self.s.away;
+        self.s.hevc.store(v.hevc, Relaxed);
+        crate::sys::log(&format!("Remote Play: {}: the away settings, {v:?}", crate::away::words(self.host).unwrap_or_default()));
+        (self.s.tell)(PlayEvent::Away);
+        v.stream()
+    }
+
+    fn video_lost(&mut self, _from: u16, _to: u16) {
+        // The pictures after a lost one are built on it: shown, they are smeared until the next
+        // whole one, which the stream has asked the PS5 for.
+        if self.s.set.hold {
+            self.s.want_key.store(true, Relaxed);
+        }
     }
 
     fn audio(&mut self, f: &[u8], header: bool) -> bool {
@@ -864,7 +982,13 @@ impl Sink<'_> {
             let way = crate::away::words(self.host).map(|w| format!("  {w}")).unwrap_or_default();
             crate::sys::log(&format!("Remote Play: {text}{wifi}{way}"));
         }
-        (self.s.tell)(PlayEvent::Stats(text));
+        // On the screen, in a word: through a relay much of the picture is lost.
+        let link = match crate::route::via(self.host) {
+            crate::route::Via::Lan => "",
+            crate::route::Via::TailnetDirect { .. } => "  direct",
+            crate::route::Via::TailnetRelayed => "  relayed",
+        };
+        (self.s.tell)(PlayEvent::Stats(format!("{text}{link}")));
     }
 }
 
@@ -909,7 +1033,8 @@ fn decode(s: &Shared) {
             if opened {
                 s.machine.video_close();
             }
-            opened = s.machine.video_open(s.set.video.hevc, w, hh, s.set.compatible);
+            s.machine.sharp(s.set.sharp);
+            opened = s.machine.video_open(s.hevc.load(Relaxed), w, hh, s.set.compatible);
             if !opened {
                 *lock(&s.failed) = Some("The Switch could not start its video decoder. Close other programs, or open PS5Upload in title mode (hold R while opening a game), then try again.".into());
             }
@@ -995,8 +1120,10 @@ mod tests {
         // As version 0.2.0 wrote it: that becomes the handheld set.
         let old = r#"{"settings":{"p1080":true,"fps30":true,"mbps":15,"hevc":false,"by_label":true,"rumble":false,"motion":true,"stats":true,"compatible":false},"consoles":[{"host":"10.0.0.2"}]}"#;
         let mut s: Saved = serde_json::from_str(old).unwrap();
-        assert_eq!(*s.video(false), Video { p1080: true, fps30: true, mbps: 15, hevc: false });
+        assert_eq!(*s.video(false), Video { p1080: true, fps30: true, mbps: 15, hevc: false, small: 0 });
         assert_eq!(*s.video(true), Video::docked());
+        // Neither did it know of playing away, or of the two that came with it.
+        assert_eq!((s.away.clone(), s.settings.sharp, s.settings.hold), (Video::away(), true, true));
         assert!(s.settings.by_label && !s.settings.rumble && s.settings.stats && s.keys("10.0.0.2").is_some());
         s.video_mut(true).mbps = 30;
         // And 0.2.0 still finds its own in the new file.
@@ -1007,6 +1134,24 @@ mod tests {
         assert_eq!((dock.stream().width, dock.stream().bitrate_kbps, dock.stream().codec), (1920, 30_000, Codec::H265));
         assert_eq!((hand.stream().bitrate_kbps, hand.stream().fps, hand.by_label, dock.by_label), (15_000, 30, true, true));
         assert_eq!(serde_json::from_str::<Saved>("{}").unwrap().settings, Settings::default());
+    }
+
+    #[test]
+    fn every_size_of_picture_can_be_asked_for() {
+        let mut v = Video::away();
+        let asked = |v: &Video| (v.lines(), v.stream().width, v.stream().height, v.stream().bitrate_kbps);
+        assert_eq!(asked(&v), (540, 960, 540, 4000));
+        for (lines, w) in [(360, 640), (540, 960), (720, 1280), (1080, 1920)] {
+            v.set_lines(lines);
+            assert_eq!((v.lines(), v.stream().width, v.stream().height), (lines, w, lines));
+            // Kept as an older version reads it: 1080p or not, and nothing it does not know.
+            assert_eq!((v.p1080, v.small == 0), (lines == 1080, lines >= 720));
+            let back: Video = serde_json::from_value(serde_json::to_value(&v).unwrap()).unwrap();
+            assert_eq!(back, v);
+        }
+        assert_eq!(v.words(), "1080p at 4 Mbps");
+        let s = Saved::default();
+        assert_eq!((s.video_for(For::Handheld).lines(), s.video_for(For::Docked).lines(), s.video_for(For::Away).lines()), (720, 1080, 540));
     }
 
     fn feed(m: &mut Mapper, buttons: u32, ms: u64) -> (Vec<u32>, bool) {

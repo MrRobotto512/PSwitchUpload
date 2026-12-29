@@ -16,9 +16,14 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 
 ## What it does
 
-- **Remote Play**: 720p or 1080p, up to 60 frames per second, with sound, vibration, motion and the touchscreen as touchpad
-- **Docked and handheld settings**: 1080p for the TV, 720p in your hands, or whatever you set
-  for each. The app changes over by itself, and offers a quick reconnect when you dock during a game
+- **Remote Play**: 360p to 1080p, up to 60 frames per second, with sound, vibration, motion and the touchscreen as touchpad
+- **Docked, handheld and away settings**: 1080p for the TV, 720p in your hands, a lighter 540p
+  through Tailscale, or whatever you set for each. The app changes over by itself, and offers a
+  quick reconnect when you dock during a game
+- **A sharper small picture**: a picture smaller than the screen is enlarged along its edges, with
+  the upsampling of AMD's FidelityFX Super Resolution 1.0, instead of being stretched
+- **No smeared pictures**: when data is lost on the way, the last whole picture stays for a moment
+  instead of the broken ones that follow
 - **Wakes the PS5** from rest mode, when its power settings allow it
 - **Shows which PS5 is on**: each saved PS5 says on the first screen whether it is on, in rest mode,
   or reached through Tailscale
@@ -54,6 +59,8 @@ background stands where the game would be. On a Switch the lettering looks sligh
 | HOME Menu icon (NSP) | Works on the same Switch | Contents checked |
 | Updating from the app | Works on the same Switch, as NRO and as NSP | Download and checks tested; installing cannot be |
 | A second player | **Not tried yet** | Tested against ps5upload's own controller code |
+| The sharper small picture | **Not tried yet** | The shader's own text drawn on a computer |
+| A direct link through Tailscale from a network with other Tailscale devices | **Not tried yet** | Its code's tests pass; no such network to try on |
 | File transfers | **Not tried yet** | Tested |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
@@ -161,8 +168,17 @@ log says so.
   typed one. The PS5 must have this Switch on its list: PS5Upload on a computer at home can add it.
 - The PS5 serves only Remote Play and PS5Upload through Tailscale, and only to the devices on its
   own list; the Switch puts itself on that list while it is at home.
+- Through Tailscale the PS5 is asked for the **Away from home** settings on the Play tab (choose them
+  with **Settings for**): 540p at 4 Mbps in H.265 until you change them. A picture that arrives
+  whole looks better than a larger one with holes in it.
 - "Direct" is as fast as your home connection's upload allows. "Relayed" goes through Tailscale's
-  servers and is slower: lower the picture and the quality on the Play tab.
+  servers, is slower and loses data: lower the picture and the quality further. The statistics
+  and the log say which it is. A start waits up to three seconds for a direct link.
+- The Switch takes a Tailscale port of its own at each start, not the usual 41641: where another
+  device of your Tailscale network sits behind the same router (a PC at work), two devices on
+  that one port cannot both get a direct link to the PS5. When a link stays relayed while you
+  play, the app tries another port by itself, twice at most; the log says so in lines that begin
+  with `tailscale: disco:`.
 - Sending the helper works only at home.
 - A sign-in runs out after some months unless you turn off key expiry for the device on Tailscale's
   admin page (Machines).
@@ -172,7 +188,9 @@ log says so.
 | Problem | Try |
 |---|---|
 | Black or broken picture | **Compatible picture** on the Play tab |
-| Stutter | A lower **Quality**, 30 frames per second, 5 GHz Wi-Fi, or a wired PS5 |
+| A picture that looks wrong only when it is smaller than the screen | Turn off **Sharper picture** on the Play tab |
+| Stutter | A lower **Quality**, a smaller **Picture**, 30 frames per second, 5 GHz Wi-Fi, or a wired PS5 |
+| The picture stands still for a moment now and then | Data was lost on the way and the app waited for the next whole picture: a lower **Quality** loses less. **Hide broken pictures** off shows the smeared pictures in between instead |
 | "Still finishing the last session" | Nothing: it tries again by itself |
 | Remote Play is off on the PS5 | **Remote Play** on the Play tab shows it and turns it on. "Not for this user" means the PS5 reports no permission for the signed-in user |
 | The PS5 refuses the Switch | **Pair again** on the Play tab |
@@ -216,7 +234,8 @@ or commit it.
 The tests need ps5upload's source in a folder named `ps5upload` beside this one, and both folders
 mounted in the container. `test/build_fakeps5.sh` builds a stand-in PS5 from it; then `test/run.sh`
 runs the core's tests, `test/sim.sh` walks through the screens, `test/colours.sh` checks the
-picture's colours, `test/nsp.sh` the NSP packer. `test/gallery.sh` takes the screenshots on this page.
+picture's colours, `test/shader/run.sh` draws a test picture with the shaders' own text on the
+computer, `test/nsp.sh` checks the NSP packer. `test/gallery.sh` takes the screenshots on this page.
 
 ## Licence
 
@@ -230,6 +249,7 @@ some with small changes noted at the top: in `core/src`, `app_gen.rs`, `ddp.rs`,
 - [playactor](https://github.com/dhleong/playactor), ISC: Remote Play registration
 - ps5upload's tailnet core in `tailnet/` (GPL-3.0-or-later), which ports protocol code of [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause) and wireguard-go (MIT) to C: see [tailnet/NOTICE](tailnet/NOTICE). With it, in `third_party/`: [lwIP](https://savannah.nongnu.org/projects/lwip/) (BSD-3-Clause), [BearSSL](https://www.bearssl.org/) (MIT), [Monocypher](https://monocypher.org) (CC0-1.0 or BSD-2-Clause)
 - [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library) (MIT): the sign-in link as a picture
+- AMD FidelityFX Super Resolution 1.0 (MIT, [LICENSES/FSR1-MIT.txt](LICENSES/FSR1-MIT.txt)): its edge-adaptive upsampling, rewritten in `shim/shaders/sharp.frag`
 - FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC), rustls (Apache-2.0, ISC or MIT), Mozilla's root certificates by way of webpki-roots (CDLA-Permissive-2.0)
 
 Not made or approved by Sony, Nintendo or the ps5upload project.

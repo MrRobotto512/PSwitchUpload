@@ -795,6 +795,11 @@ pub trait StreamSink {
     /// Frames `from..=to` (16-bit, wrapping) will never come: the frames after them may show
     /// damage until the next keyframe, which the stream asks the console for.
     fn video_lost(&mut self, _from: u16, _to: u16) {}
+    /// The console answered, so the way to it is known (its own address, or a tailnet): the
+    /// last word on what to ask it for. May wait a moment; the console's slot is not taken yet.
+    fn settle(&mut self, cfg: StreamConfig) -> StreamConfig {
+        cfg
+    }
     /// One audio frame: its frame index (u16 BE) then one Opus packet; or, with
     /// `header`, the 14-byte audio header (channels, bits, rate, frame size).
     /// False stops.
@@ -1033,6 +1038,10 @@ pub fn run_stream(
         r => r?,
     }
     // A stop during the wake: a session init would reserve the console's one slot for nobody.
+    if sink.stopped() {
+        return Ok(StreamReport::default());
+    }
+    let cfg = sink.settle(cfg);
     if sink.stopped() {
         return Ok(StreamReport::default());
     }

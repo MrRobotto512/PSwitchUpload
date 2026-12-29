@@ -684,6 +684,8 @@ pub struct Bench {
     pub kbps: AtomicU32,
     pub fps: u32,
     pub opened: Mutex<Vec<(bool, u32, u32, bool)>>,
+    /// Whether smaller pictures were to be enlarged along their edges, as last asked.
+    pub sharp: AtomicBool,
     pub pictures: Mutex<Vec<(u32, bool)>>,
     pub damaged: Mutex<Vec<String>>,
     pub sounds: Mutex<Vec<Option<u16>>>,
@@ -706,6 +708,9 @@ impl Machine for Bench {
     fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool {
         self.opened.lock().unwrap().push((hevc, w, h, compatible));
         true
+    }
+    fn sharp(&self, on: bool) {
+        self.sharp.store(on, SeqCst);
     }
     fn video(&self, au: &[u8]) -> Result<u32, i32> {
         if self.blind.load(SeqCst) {

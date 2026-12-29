@@ -22,6 +22,7 @@ static Mutex g_gpu, g_pic;
 static CondVar g_came;
 static AVFrame *g_newest;    // decoded, not shown yet
 static bool g_copy;          // pictures are copied instead of mapped
+static bool g_sharp = true;  // smaller pictures are enlarged along their edges
 
 // ---- the decoder
 
@@ -97,6 +98,8 @@ int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible) {
     return 0;
 }
 
+void ps5nx_video_sharp(int on) { __atomic_store_n(&g_sharp, on != 0, __ATOMIC_RELAXED); }
+
 // Hands the picture in g_out to the drawing thread.
 static int hand_over(void) {
     AVFrame *f = av_frame_alloc();
@@ -154,7 +157,9 @@ static DkImage g_fb[SLOTS], g_overlay, g_tex[SLOTS][2];
 static DkSwapchain g_chain;
 static DkQueue g_queue;
 static DkCmdBuf g_cmd;
-static DkShader g_vert, g_video, g_over;
+static DkShader g_vert, g_video, g_over, g_edges;
+static bool g_has_edges;                // the shader that enlarges along edges is there
+static int g_said_edges = -1;           // what the log last said of it
 static uint32_t g_code_at;
 static DkFence g_fence[SLOTS];
 static bool g_fenced[SLOTS];
@@ -275,6 +280,9 @@ static bool open_all(void) {
     if (!(g_code = block(0x20000, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code, NULL))) return false;
     g_code_at = 0;
     if (!shader(&g_vert, "romfs:/full.dksh") || !shader(&g_video, "romfs:/video.dksh") || !shader(&g_over, "romfs:/overlay.dksh")) return false;
+    // Without it pictures are stretched, as they always were.
+    g_has_edges = shader(&g_edges, "romfs:/sharp.dksh");
+    g_said_edges = -1;
     if (!(g_cmd_mem = block(SLOTS * CMD, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, NULL))) return false;
     if (!(g_data = block(D_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, NULL))) return false;
     DkSampler s;
@@ -363,7 +371,7 @@ static void rows(uint8_t *to, const uint8_t *from, int stride, uint32_t w, uint3
     for (uint32_t y = 0; y < h; y++) memcpy(to + y * w, from + (ptrdiff_t)y * stride, w);
 }
 
-typedef struct { float r[4], g[4], b[4], part[4], cpart[4]; } Constants;
+typedef struct { float r[4], g[4], b[4], part[4], cpart[4], size[4]; } Constants;
 
 static void constants(Constants *k, const AVFrame *f, float stored_w, float stored_h) {
     float kr = 0.2126f, kb = 0.0722f;
@@ -377,6 +385,7 @@ static void constants(Constants *k, const AVFrame *f, float stored_w, float stor
         {f->width / stored_w, f->height / stored_h, (f->width - 0.5f) / stored_w, (f->height - 0.5f) / stored_h},
         // Colour sits on every second column's own place, not between two.
         {0.5f / stored_w, 0, (f->width - 1) / stored_w, (f->height - 1) / stored_h},
+        {(float)f->width, (float)f->height, 1 / stored_w, 1 / stored_h},
     };
 }
 
@@ -477,7 +486,13 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
     dkCmdBufBindImageDescriptorSet(g_cmd, gpu_at(D_IMAGES), SLOTS * TEX_PER_SLOT);
     dkCmdBufBindSamplerDescriptorSet(g_cmd, gpu_at(D_SAMPLERS), 1);
     if (picture) {
-        DkShader const *sh[] = {&g_vert, &g_video};
+        // A picture with fewer lines than the screen: enlarged along its edges when asked.
+        bool edges = g_has_edges && __atomic_load_n(&g_sharp, __ATOMIC_RELAXED) && (uint32_t)g_now->height < h;
+        if (g_said_edges != (int)edges) {
+            g_said_edges = edges;
+            LOG("picture %dx%d on %ux%u: %s", g_now->width, g_now->height, w, h, edges ? "enlarged along its edges" : (uint32_t)g_now->height < h ? "stretched" : "as it is");
+        }
+        DkShader const *sh[] = {&g_vert, edges ? &g_edges : &g_video};
         DkResHandle t[] = {dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_LUMA, 0), dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_CHROMA, 0)};
         dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
         dkCmdBufBindUniformBuffer(g_cmd, DkStage_Fragment, 0, gpu_at(D_CONST), UP(sizeof k, DK_UNIFORM_BUF_ALIGNMENT));

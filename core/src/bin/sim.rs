@@ -34,8 +34,10 @@ fn main() {
     let now_at = std::cell::RefCell::new(String::new());
     let mut mark = Instant::now();
     let step = |app: &mut App, cv: &mut Canvas, down: u32, touch: Option<(f32, f32)>| {
-        if !app.in_game() {
-            bench.kbps.store(app.saved_play.video(docked.get()).mbps * 1000, std::sync::atomic::Ordering::SeqCst);
+        // What the session asked for, which may be the away settings; before one, what it would.
+        let mbps = app.asked().map_or_else(|| (!app.in_game()).then(|| app.saved_play.video(docked.get()).mbps), |v| Some(v.mbps));
+        if let Some(m) = mbps {
+            bench.kbps.store(m * 1000, std::sync::atomic::Ordering::SeqCst);
         }
         let began = Instant::now();
         let f = app.update(Input { down, touch, docked: docked.get(), ms: t0.elapsed().as_millis() as u64 + 1000 });

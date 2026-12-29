@@ -14,6 +14,15 @@ wait 50
 shot 81-docked
 press DOWN
 press A
+# Through Tailscale the PS5 is asked for less, in the hands or in the dock.
+row Settings for Away from home
+row Picture 540p
+row Quality 4 Mbps
+row Video format H.265
+shot 88-away-settings
+press A
+row Settings for Handheld
+row Picture 720p
 press DOWN 3
 press A
 shot 82-handheld-changed
