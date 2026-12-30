@@ -1,5 +1,5 @@
-# Captures (SIM_MORE=1): the grid, a JPEG and a JPEG XR over the whole screen, clips played from
-# the PS5, one of them in HDR on the processor, and a copy to the SD card.
+# Captures (SIM_MORE=1): the grid without the clip in HDR, a JPEG and a JPEG XR over the whole
+# screen, clips played from the PS5, and a copy to the SD card.
 wait 100
 ps5
 press DOWN
@@ -12,35 +12,24 @@ settle
 wait 200
 press R 5
 settle
-captures 24
+# The newest capture is a clip in HDR, which the Switch cannot play: it is not in the list, and
+# the list says that one is left out.
+captures 23
+hidden 1
 # All fifteen on the screen have a picture but the JPEG XR whose thumbnail is gone.
 thumbs 14
 shot 110-captures
-# The newest is a clip in HDR, 10 bits a colour: the Switch's video decoder does not take it, the
-# decoder that runs on the processor does.
+# The newest that is shown was saved as MP4 by the PS5: H.264 and AAC.
 press A
 wait 100
 shot 111-clip-closed
-press A
-clip playing
-wait 500
-shot 112-clip-hdr
-clip ended
-clipsoft 640 368 1
-clipseen 90 6 151
-press B
-clip none
-wait 150
-# The next one, saved as MP4 by the PS5: H.264 and AAC.
-press RIGHT
-wait 100
 press A
 clip playing
 wait 700
 shot 113-clip-playing
 clipat 300 2500
 clip ended
-clipseen 210 14 331
+clipseen 120 8 180
 shot 114-clip-ended
 # Again from the start, paused, and on to its end.
 press A
@@ -62,7 +51,7 @@ wait 100
 press A
 clip playing
 clip ended
-clipseen 340 16 531
+clipseen 250 10 380
 press B
 clip none
 press B
@@ -102,11 +91,11 @@ wait 100
 # Only clips, then everything again.
 press Y 2
 settle
-captures 3
+captures 2
 shot 119-captures-clips
 press Y
 settle
-captures 24
+captures 23
 # The second screen of them.
 press ZR
 settle

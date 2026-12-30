@@ -222,6 +222,8 @@ fn main() {
             // The Captures tab: `captures 23` shown in the grid, `thumbs 14` of them with a picture,
             // `picture 1280 720` open over the whole screen.
             "captures" => assert_eq!(app.shots.shown().len(), n[0] as usize, "{line}"),
+            // `hidden 1`: clips in HDR that the list leaves out.
+            "hidden" => assert_eq!(app.shots.hidden, n[0] as usize, "{line}"),
             "thumbs" => {
                 let have = app.shots.thumbs.values().filter(|t| matches!(t, Thumb::Have(_))).count();
                 assert_eq!(have, n[0] as usize, "{line}");
@@ -256,10 +258,6 @@ fn main() {
                 let seen = *bench.clip_seen.lock().unwrap();
                 eprintln!("clips so far: {seen:?}, cut {:?}, AAC {:?}", bench.clip_cut.lock().unwrap(), bench.clip_aac.lock().unwrap());
                 assert!(seen.0 >= n[0] as u64 && seen.1 >= n[1] as u64 && seen.2 >= n[2] as u64, "{line}: {seen:?}");
-            }
-            // The last clip decoded on the processor: `clipsoft 640 368 1`, its size and whether it is in HDR.
-            "clipsoft" => {
-                assert_eq!(*bench.clip_soft.lock().unwrap(), Some((n[0] as u32, n[1] as u32, n[2] != 0.0)), "{line}");
             }
             // Where the open clip is, in ms, at least and at most: `clipat 0 1500`.
             "clipat" => {

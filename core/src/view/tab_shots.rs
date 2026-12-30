@@ -31,7 +31,12 @@ pub fn shots(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, 
     let (pictures, clips) = s.counts();
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     let top = HEAD + 6.0;
-    c.label(32.0, top + 14.0, 20.0, t.text, &format!("{} and {} on the PS5, newest first", count(pictures, "screenshot"), count(clips, "clip")));
+    let mut all = format!("{} and {} on the PS5, newest first", count(pictures, "screenshot"), count(clips, "clip"));
+    if s.hidden > 0 {
+        // Said, so that nobody looks for them: the Switch cannot play those.
+        all += &format!(". {} in HDR {} not shown.", count(s.hidden, "clip"), if s.hidden == 1 { "is" } else { "are" });
+    }
+    c.label(32.0, top + 14.0, 20.0, t.text, &all);
     let (showing, next) = match s.kind {
         Kind::All => ("Showing all", "Screenshots only"),
         Kind::Pictures => ("Showing screenshots", "Clips only"),

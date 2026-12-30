@@ -74,7 +74,6 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
     use crate::play::{Machine, Pad};
     extern "C" {
         fn ps5nx_video_open(codec: i32, w: u32, h: u32, compatible: i32) -> i32;
-        fn ps5nx_video_open_soft(w: u32, h: u32, pq: i32) -> i32;
         fn ps5nx_video_crop(right: u32, bottom: u32);
         fn ps5nx_audio_open_aac(rate: u32, channels: u32, config: *const u8, len: usize) -> i32;
         fn ps5nx_video_sharp(level: i32);
@@ -128,11 +127,6 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
         }
         fn clip_open(&self, vp9: bool, w: u32, h: u32) -> bool {
             unsafe { ps5nx_video_open(if vp9 { 2 } else { 0 }, w, h, 0) == 0 }
-        }
-        fn clip_open_soft(&self, w: u32, h: u32, hdr: bool) -> Option<u32> {
-            // As many threads as it says: each holds one picture, the last gives one out.
-            let threads = unsafe { ps5nx_video_open_soft(w, h, hdr.into()) };
-            u32::try_from(threads - 1).ok()
         }
         fn clip_crop(&self, right: u32, bottom: u32) {
             unsafe { ps5nx_video_crop(right, bottom) }

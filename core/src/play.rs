@@ -292,13 +292,6 @@ pub trait Machine: Send + Sync {
     fn clip_open(&self, _vp9: bool, _w: u32, _h: u32) -> bool {
         false
     }
-    /// A decoder that runs on the processor, for a clip's VP9 pictures of 10 bits a colour, which
-    /// the Switch's video decoder does not take. It works on several pictures at once: how many
-    /// it holds before the first comes out, or None when there is no such decoder. `hdr`: the
-    /// pictures are made for an HDR screen (PQ) and are to be brought down to this one.
-    fn clip_open_soft(&self, _w: u32, _h: u32, _hdr: bool) -> Option<u32> {
-        None
-    }
     /// Columns at the right and lines at the bottom of a clip's pictures that are not shown.
     fn clip_crop(&self, _right: u32, _bottom: u32) {}
     /// A clip's AAC sound, with the stream's own description; its packets then go to `audio`.

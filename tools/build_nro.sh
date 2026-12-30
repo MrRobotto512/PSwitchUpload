@@ -15,7 +15,7 @@ for f in main posix video audio pad install; do
   aarch64-none-elf-gcc $arch -std=gnu11 -O2 -g -Wall -Wextra -Werror -ffunction-sections -D__SWITCH__ -DPS5NX_VERSION="\"$version\"" \
     -I"$DEVKITPRO/libnx/include" -I"$DEVKITPRO/portlibs/switch/include" -c "$here/shim/$f.c" -o "$out/$f.o"
 done
-for s in full:vert video:frag sharp:frag overlay:frag deep:frag; do
+for s in full:vert video:frag sharp:frag overlay:frag; do
   uam -s "${s#*:}" -o "$here/romfs/${s%:*}.dksh" "$here/shim/shaders/${s%:*}.${s#*:}"
 done
 wrap=; for f in rename fcntl fchmod chmod getsockopt; do wrap+=" -Wl,--wrap=$f"; done

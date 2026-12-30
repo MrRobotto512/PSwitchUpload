@@ -249,6 +249,22 @@ pub struct Clip {
     inner: Inner,
 }
 
+/// Whether a clip is one the Switch's video decoder does not take: more than 8 bits a colour, or
+/// made for an HDR screen. From the first bytes of its file, where a clip says so; `None` when
+/// they do not tell.
+pub fn deep_start(start: &[u8]) -> Option<bool> {
+    // Only WebM: the PS5's MP4 clips are never in HDR.
+    webm::start_deep(start)
+}
+
+impl Video {
+    /// More than 8 bits a colour, or made for an HDR screen: the Switch's video decoder does not
+    /// take it.
+    pub fn deep(&self) -> bool {
+        self.bits > 8 || self.colour.hdr() || (self.codec == VideoCodec::Vp9 && self.profile >= 2)
+    }
+}
+
 impl Clip {
     /// Reads the clip's index. `Err`: a sentence for the person.
     pub fn open(src: Box<dyn Source>) -> Result<Clip, String> {

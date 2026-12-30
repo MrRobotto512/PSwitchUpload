@@ -47,6 +47,8 @@ pub struct View {
 pub struct Shots {
     /// `None`: not answered yet.
     pub list: Option<Result<Vec<Capture>, String>>,
+    /// Clips in HDR that the list leaves out.
+    pub hidden: usize,
     pub names: HashMap<String, String>,
     pub kind: Kind,
     pub cur: usize,
@@ -143,9 +145,9 @@ impl App {
         self.linked.is_some() && self.tab == super::Tab::Captures && self.shots.view.as_ref().and_then(|v| v.play.as_ref()).is_some_and(|p| p.showing() && !matches!(p.state(), Playing::Failed(_)))
     }
 
-    /// What a playing clip's bar shows is not what it showed last. Drawing it takes time that a
-    /// clip decoded on the processor needs: it is drawn again four times a second, not with
-    /// every picture, and not at all while it is hidden.
+    /// What a playing clip's bar shows is not what it showed last. It is drawn again four times
+    /// a second, not with every picture, and not at all while it is hidden: drawing it takes
+    /// time the clip's pictures and sound are better served with.
     pub(super) fn clip_bar_moved(&mut self) -> bool {
         let Some(v) = &mut self.shots.view else { return false };
         let Some(p) = &v.play else { return false };
@@ -266,8 +268,8 @@ impl App {
     pub(super) fn shots_event(&mut self, e: Event) {
         let s = &mut self.shots;
         match e {
-            Event::Listed(Ok((list, names))) => {
-                (s.list, s.names) = (Some(Ok(list)), names);
+            Event::Listed(Ok((list, names, hidden))) => {
+                (s.list, s.names, s.hidden) = (Some(Ok(list)), names, hidden);
                 self.shots_want();
             }
             Event::Listed(Err(e)) => s.list = Some(Err(e)),

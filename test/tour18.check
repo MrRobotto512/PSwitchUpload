@@ -4,3 +4,12 @@ set -euo pipefail
 ps5=$1; sd=$2
 cmp "$ps5/user/av_contents/photo/NPXS40028/PPSA05678/002/20261225_101500_00000002.jpg" "$sd/switch/ps5upload/captures/20261225_101500_00000002.jpg" || { echo "CHECK: the copy on the SD card differs"; exit 1; }
 echo "CHECK: the capture was copied whole"
+# What the app found out about the clips is kept: the one in HDR, and the two that are not.
+seen="$sd/switch/ps5upload/captures-hdr.json"
+python3 - "$seen" <<'PY' || { echo "CHECK: which clips are in HDR was not kept right"; exit 1; }
+import json, sys
+d = json.load(open(sys.argv[1]))
+hdr = sorted(p.rsplit("/", 1)[1] for p, v in d.items() if v)
+assert hdr == ["20261228_120000_00000006.webm"] and list(d.values()).count(False) == 1, d
+PY
+echo "CHECK: the clip in HDR is remembered as one"

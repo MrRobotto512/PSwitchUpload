@@ -64,8 +64,9 @@ impl Capture {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// The captures, newest first, and the names of the games that are installed.
-    Listed(Result<(Vec<Capture>, HashMap<String, String>), String>),
+    /// The captures, newest first, the names of the games that are installed, and how many
+    /// clips in HDR were left out.
+    Listed(Result<(Vec<Capture>, HashMap<String, String>, usize), String>),
     /// `None`: it has none that can be shown. `late`: not fetched, the screen had moved on.
     Thumb { path: String, pic: Option<Arc<Bitmap>>, late: bool },
     Picture { path: String, pic: Result<Arc<Bitmap>, String> },
@@ -89,12 +90,53 @@ impl Inner {
         apps.iter().filter_map(|a| Some((a["title_id"].as_str()?, a["title_name"].as_str()?))).filter(|(id, n)| !n.is_empty() && n != id).map(|(id, n)| (id.to_string(), n.to_string())).collect()
     }
 
-    pub async fn captures(&self) -> Result<Vec<Capture>, String> {
+    /// The captures, and how many clips in HDR were left out of them.
+    pub async fn captures(&self) -> Result<(Vec<Capture>, usize), String> {
         let mut v = read(&self.paged(gen::METHOD_SHOTS_LIST, &json!({})).await.map_err(|f| f.text())?, false);
         v.append(&mut read(&self.paged(gen::METHOD_VIDEOS_LIST, &json!({})).await.map_err(|f| f.text())?, true));
         // Newest first: by the moment in the name where there is one, else by the file's time.
         v.sort_by_cached_key(|c| (std::cmp::Reverse(c.when()), std::cmp::Reverse(c.mtime), c.path.clone()));
-        Ok(v)
+        let hidden = self.hide_hdr(&mut v).await;
+        Ok((v, hidden))
+    }
+
+    /// Takes the clips in HDR out of the list: the Switch cannot play them. Whether a WebM clip
+    /// is one stands in the first bytes of its file (the PS5 records HDR only as WebM). What was
+    /// found is kept on the SD card, so each clip is looked into once. A clip that could not be
+    /// looked into stays in the list; it says why it does not play when it is opened.
+    async fn hide_hdr(&self, v: &mut Vec<Capture>) -> usize {
+        let file = self.cfg.dir.join(SEEN);
+        let mut seen: HashMap<String, bool> = std::fs::read(&file).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+        let (known, began) = (seen.len(), std::time::Instant::now());
+        for c in v.iter().filter(|c| c.video && c.path.to_ascii_lowercase().ends_with(".webm")) {
+            // On a slow link the rest waits for the next time the list is asked for.
+            if seen.contains_key(&c.path) || began.elapsed() > LOOK_FOR {
+                continue;
+            }
+            match self.read(&c.path, 0, START).await {
+                Ok((start, _)) => {
+                    if let Some(hdr) = crate::clip::deep_start(&start) {
+                        seen.insert(c.path.clone(), hdr);
+                    }
+                }
+                // The link is gone: nothing more is learnt now.
+                Err(f) if f.status == 0 => break,
+                Err(_) => {}
+            }
+        }
+        if seen.len() > SEEN_MAX {
+            // Clips that are no longer on the PS5 are forgotten.
+            let now: std::collections::HashSet<&str> = v.iter().map(|c| c.path.as_str()).collect();
+            seen.retain(|p, _| now.contains(p.as_str()));
+        }
+        if seen.len() != known {
+            if let Ok(d) = serde_json::to_vec(&seen) {
+                let _ = std::fs::write(&file, d);
+            }
+        }
+        let all = v.len();
+        v.retain(|c| !(c.video && seen.get(&c.path).copied().unwrap_or(false)));
+        all - v.len()
     }
 
     /// A capture's thumbnail at the grid's size. A screenshot that is a JPEG stands in for a
@@ -113,6 +155,14 @@ impl Inner {
     }
 }
 
+/// Where it is kept which clips are in HDR, in the app's folder on the SD card.
+const SEEN: &str = "captures-hdr.json";
+const SEEN_MAX: usize = 4000;
+/// How much of a clip's start is read to tell, and for how long clips are looked into at most
+/// each time the list is asked for.
+const START: u32 = 4096;
+const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// The captures the grid shows now: a thumbnail asked for earlier is fetched only while its
 /// capture is still among them.
 static ON_SCREEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
@@ -130,7 +180,7 @@ impl Client {
         self.go(|i| async move {
             let list = i.captures().await;
             let names = if list.is_ok() { i.game_names().await } else { HashMap::new() };
-            said(&i, Event::Listed(list.map(|l| (l, names))));
+            said(&i, Event::Listed(list.map(|(l, hidden)| (l, names, hidden))));
         });
     }
 

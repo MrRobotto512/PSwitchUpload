@@ -152,6 +152,59 @@ fn vp9_private(p: &[u8]) -> (Option<u32>, Option<u32>) {
     (profile, bits)
 }
 
+/// From the start of a WebM file alone, without reading on: whether its pictures are more than
+/// the Switch's video decoder takes (more than 8 bits a colour, or made for an HDR screen).
+/// `None`: this is not the start of a WebM file, or its tracks are not in it.
+pub(super) fn start_deep(b: &[u8]) -> Option<bool> {
+    let at = |pos: usize| b.get(pos..).and_then(head_in);
+    let h = at(0).filter(|h| h.id == EBML)?;
+    let mut pos = usize::try_from(h.len.checked_add(h.size?)?).ok()?;
+    // Into the segment: everything else is inside it.
+    loop {
+        let h = at(pos)?;
+        pos = pos.checked_add(h.len as usize)?;
+        if h.id == SEGMENT {
+            break;
+        }
+        pos = pos.checked_add(usize::try_from(h.size?).ok()?)?;
+    }
+    // (the picture track's number, what its settings say)
+    let mut track: Option<(u64, bool)> = None;
+    for _ in 0..4096 {
+        let Some(h) = at(pos) else { break };
+        let body = pos + h.len as usize;
+        match h.id {
+            TRACKS => {
+                let all = tracks(b.get(body..body.checked_add(usize::try_from(h.size?).ok()?)?)?);
+                let v = all.iter().find(|t| t.kind == 1)?;
+                let (profile, bits) = vp9_private(&v.private);
+                track = Some((v.number, v.colour.hdr() || bits.is_some_and(|n| n > 8) || profile.is_some_and(|p| p >= 2)));
+            }
+            // The first picture says what the track's settings may have left out. Its start is
+            // enough, the rest of it need not be here.
+            CLUSTER | BLOCK_GROUP => {
+                pos = body;
+                continue;
+            }
+            SIMPLE_BLOCK | BLOCK => {
+                let (number, deep) = track?;
+                let d = b.get(body..)?;
+                let (n, len) = vint(d, false, 8)?;
+                if n == number {
+                    // The track, two bytes of time, one of flags, then the picture.
+                    let first = vp9_frame(d.get(len + 3..)?);
+                    return Some(deep || first.is_some_and(|(profile, bits)| profile >= 2 || bits > 8));
+                }
+            }
+            _ => {}
+        }
+        let Some(size) = h.size else { break };
+        let Some(next) = usize::try_from(size).ok().and_then(|s| body.checked_add(s)) else { break };
+        pos = next;
+    }
+    track.map(|t| t.1)
+}
+
 /// The same from the first bytes of a VP9 picture; the bits only from a key picture.
 pub(super) fn vp9_frame(d: &[u8]) -> Option<(u32, u32)> {
     let mut at = 0usize;

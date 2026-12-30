@@ -20,13 +20,6 @@ pub fn busy() -> bool {
     matches!(DECODERS.try_lock(), Err(std::sync::TryLockError::WouldBlock))
 }
 
-static HARD: AtomicBool = AtomicBool::new(false);
-
-/// A clip's pictures are being decoded on the processor: the Switch should run as fast as it can.
-pub fn hard() -> bool {
-    HARD.load(Relaxed)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// Reading the file's start; no picture yet.
@@ -66,13 +59,7 @@ const SOUND_LEAD_US: i64 = 120_000;
 const READ_AHEAD_US: i64 = 400_000;
 /// A picture this late is not caught up with: the clock starts again from it.
 const LATE: Duration = Duration::from_millis(150);
-/// Pictures decoded on the processor that are this late are given up: the next ones are left out
-/// up to a picture that needs none before it, so that the sound is not left behind.
-const GIVE_UP: Duration = Duration::from_millis(300);
-/// Such a picture is taken up again when it is no later than this.
-const TAKE_UP: Duration = Duration::from_millis(60);
-const HDR: &str = "This clip is in HDR (10 bits a colour). The Switch's video decoder cannot play that, and the decoder that runs on the processor did not open. X copies it to the SD card to watch elsewhere.";
-const SLOW: &str = "This clip is in HDR, which the Switch has to decode on its processor. It cannot keep up here: pictures are left out.";
+const HDR: &str = "This clip is in HDR (10 bits a colour), which the Switch's video decoder cannot play. X copies it to the SD card to watch elsewhere. Clips the PS5 saves as MP4, or with HDR off, play here.";
 
 struct Remote {
     i: Arc<Inner>,
@@ -116,7 +103,6 @@ impl Player {
             let end = run(&shared, &*machine, Box::new(src));
             machine.video_close();
             machine.audio_close();
-            HARD.store(false, Relaxed);
             if let Err(e) = end {
                 if !e.is_empty() && !shared.stop.load(Relaxed) {
                     crate::sys::log(&format!("clip {path}: {e}"));
@@ -175,9 +161,8 @@ impl Drop for Player {
 /// Why the Switch cannot show this clip's pictures, if it cannot.
 fn unfit(info: &Info) -> Option<String> {
     let v = &info.video;
-    // VP9 of 10 bits is decoded on the processor; nothing here reads more, or H.264 of 10.
-    if v.bits > 10 || (v.codec != VideoCodec::Vp9 && (v.bits > 8 || v.colour.hdr())) {
-        return Some(format!("This clip's pictures have {} bits a colour, which nothing on the Switch plays. X copies it to the SD card to watch elsewhere.", v.bits));
+    if v.deep() {
+        return Some(HDR.into());
     }
     let (w, h) = (v.width + v.crop[0] + v.crop[2], v.height + v.crop[1] + v.crop[3]);
     if w == 0 || h == 0 || w > 4096 || h > 2304 {
@@ -190,28 +175,13 @@ struct Decoders<'a> {
     m: &'a dyn Machine,
     info: Info,
     sound: bool,
-    /// The pictures are decoded on the processor, not by the Switch's video decoder.
-    soft: bool,
-    /// How many pictures that decoder holds before the first comes out.
-    held: u32,
-}
-
-/// VP9 with more than 8 bits a colour: the Switch's video decoder does not take it.
-fn deep(info: &Info) -> bool {
-    let v = &info.video;
-    v.codec == VideoCodec::Vp9 && (v.bits > 8 || v.profile >= 2)
 }
 
 impl Decoders<'_> {
     fn open(&mut self) -> Result<(), String> {
         let v = &self.info.video;
         let (w, h) = (v.width + v.crop[0] + v.crop[2], v.height + v.crop[1] + v.crop[3]);
-        if deep(&self.info) {
-            // 16: PQ, what the PS5 records in.
-            self.held = self.m.clip_open_soft(w, h, v.colour.transfer == 16).ok_or(HDR)?;
-            self.soft = true;
-            HARD.store(true, Relaxed);
-        } else if !self.m.clip_open(v.codec == VideoCodec::Vp9, w, h) {
+        if !self.m.clip_open(v.codec == VideoCodec::Vp9, w, h) {
             return Err("The Switch's video decoder did not open for this clip.".into());
         }
         self.m.clip_crop(v.crop[2], v.crop[3]);
@@ -222,15 +192,6 @@ impl Decoders<'_> {
             _ => false,
         };
         Ok(())
-    }
-    /// Pictures a second; the PS5's 60 when the file does not say.
-    fn fps(&self) -> f32 {
-        let f = self.info.video.fps;
-        if f > 1.0 {
-            f
-        } else {
-            60.0
-        }
     }
     /// Lets go of what was decoded so far: after a jump nothing of it is wanted.
     fn again(&mut self) -> Result<(), String> {
@@ -248,7 +209,7 @@ fn run(s: &Shared, m: &dyn Machine, src: Box<dyn Source>) -> Result<(), String> 
         return Err(why);
     }
     m.urgent();
-    let mut d = Decoders { m, info, sound: false, soft: false, held: 0 };
+    let mut d = Decoders { m, info, sound: false };
     d.open()?;
     let quiet = match (&d.info.audio, d.sound, clip.sound_note()) {
         (_, _, Some(n)) => n.to_string(),
@@ -266,13 +227,8 @@ fn run(s: &Shared, m: &dyn Machine, src: Box<dyn Source>) -> Result<(), String> 
     // Sound packets handed over since the clock was set.
     let mut given = 0u32;
     let mut fails = 0u32;
-    // Decoding on the processor: pictures are being left out up to one that stands alone; and
-    // what the log is told of how it went.
-    let mut leaving = false;
-    let mut pace = Pace::default();
     'play: loop {
         if s.stop.load(Relaxed) {
-            pace.tell(true);
             return Ok(());
         }
         if let Some(j) = s.jump.lock().unwrap().take() {
@@ -286,21 +242,17 @@ fn run(s: &Shared, m: &dyn Machine, src: Box<dyn Source>) -> Result<(), String> 
             s.at.store(at, Relaxed);
             pictures.clear();
             sounds.clear();
-            (origin, ended, leaving, eof, newest) = (None, false, false, false, i64::MIN);
+            (origin, ended, eof, newest) = (None, false, false, i64::MIN);
             let mut st = s.state.lock().unwrap();
             if *st == State::Ended {
                 *st = State::Playing;
             }
         }
         if ended || s.paused.load(Relaxed) {
-            pace.tell(false);
             origin = None;
             std::thread::sleep(Duration::from_millis(15));
             continue;
         }
-        // The pictures the decoder on the processor still holds come out that much later: they
-        // go in that much earlier.
-        let early = if d.soft { (d.held as f32 * 1_000_000.0 / d.fps()) as i64 } else { 0 };
         let clock = origin.map(|(t0, p0)| p0 + t0.elapsed().as_micros() as i64);
         let mut did = false;
 
@@ -351,44 +303,16 @@ fn run(s: &Shared, m: &dyn Machine, src: Box<dyn Source>) -> Result<(), String> 
             }
         }
 
-        if let Some(p) = pictures.front().filter(|p| leaving || p.pts_us <= clock + early) {
-            let late = Duration::from_micros((clock + early - p.pts_us).max(0) as u64);
+        if pictures.front().is_some_and(|p| p.pts_us <= clock) {
             let p = pictures.pop_front().unwrap();
             did = true;
             s.at.store((p.pts_us.max(0) / 1000) as u64, Relaxed);
-            if d.soft {
-                if leaving && p.key && late <= TAKE_UP {
-                    leaving = false;
-                } else if !leaving && !p.key && late > GIVE_UP {
-                    leaving = true;
-                    pace.jumps += 1;
-                    let mut note = s.note.lock().unwrap();
-                    if note.is_empty() {
-                        *note = SLOW.into();
-                    }
-                }
-                if leaving {
-                    pace.left += 1;
-                    continue;
-                }
-                if p.pts_us > clock + early {
-                    // Taken up again ahead of its time: it waits for it.
-                    pictures.push_front(p);
-                    std::thread::sleep(Duration::from_millis(2));
-                    continue;
-                }
-                pace.worst = pace.worst.max(late);
-            } else if late > LATE {
-                // The Switch's own decoder does not catch up: the clock starts again from here.
+            if clock - p.pts_us > LATE.as_micros() as i64 {
+                // The decoder does not catch up: the clock starts again from here.
                 origin = Some((Instant::now(), p.pts_us));
                 given = 0;
             }
-            let began = Instant::now();
-            let out = m.video(&p.data);
-            if d.soft {
-                pace.took(began.elapsed());
-            }
-            match out {
+            match m.video(&p.data) {
                 Ok(n) => {
                     fails = 0;
                     if s.pictures.fetch_add(u64::from(n), Relaxed) + u64::from(n) > 0 {
@@ -416,49 +340,9 @@ fn run(s: &Shared, m: &dyn Machine, src: Box<dyn Source>) -> Result<(), String> 
             s.at.store(s.len.load(Relaxed).max(s.at.load(Relaxed)), Relaxed);
             *s.state.lock().unwrap() = State::Ended;
             ended = true;
-            pace.tell(true);
         } else if !did {
             std::thread::sleep(Duration::from_millis(2));
         }
-    }
-}
-
-/// How decoding on the processor went, for the log: the only way to know what a Switch manages.
-#[derive(Default)]
-struct Pace {
-    began: Option<Instant>,
-    pictures: u32,
-    /// Spent handing pictures to the decoder, which holds on when it has no thread free.
-    inside: Duration,
-    worst: Duration,
-    left: u32,
-    jumps: u32,
-}
-
-impl Pace {
-    fn took(&mut self, d: Duration) {
-        self.began.get_or_insert_with(Instant::now);
-        self.pictures += 1;
-        self.inside += d;
-        if self.pictures >= 600 {
-            self.tell(false);
-        }
-    }
-    fn tell(&mut self, end: bool) {
-        if let (Some(b), true) = (self.began, self.pictures > 0) {
-            let secs = b.elapsed().as_secs_f32().max(0.001);
-            crate::sys::log(&format!(
-                "clip on the processor{}: {} pictures in {secs:.1} s ({:.1} a second), {:.1} ms each waiting for the decoder, {} ms late at worst, {} left out in {} jumps",
-                if end { ", to its end" } else { "" },
-                self.pictures,
-                self.pictures as f32 / secs,
-                self.inside.as_secs_f32() * 1000.0 / self.pictures as f32,
-                self.worst.as_millis(),
-                self.left,
-                self.jumps
-            ));
-        }
-        *self = Pace::default();
     }
 }
 
@@ -498,46 +382,38 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_in_hdr_is_decoded_on_the_processor() {
-        let bench = Bench::new(0, 0);
-        let (end, note, took) = play("clip3-hdr.webm", &bench);
-        assert_eq!(end, Ok(()));
-        // Its size as the decoder gives it, and that it is for an HDR screen.
-        assert_eq!(*bench.clip_soft.lock().unwrap(), Some((640, 368, true)));
-        assert_eq!(*bench.clip_seen.lock().unwrap(), (90, 6, 151));
-        assert_eq!(note, "");
-        assert!(took > Duration::from_millis(2700) && took < Duration::from_millis(4500), "{took:?}");
-        assert!(bench.damaged.lock().unwrap().is_empty());
+    fn clips_play_to_their_end_with_every_picture_and_all_the_sound() {
+        // WebM with VP9 and Opus, then MP4 with H.264 and AAC, as the PS5 saves them.
+        for (name, seen) in [("clip1.webm", (120, 4)), ("clip2.mp4", (120, 8))] {
+            let bench = Bench::new(0, 0);
+            let (end, note, took) = play(name, &bench);
+            assert_eq!((end, note.as_str()), (Ok(()), ""), "{name}");
+            let got = *bench.clip_seen.lock().unwrap();
+            assert_eq!((got.0, got.1), seen, "{name}");
+            assert!(got.2 > 150, "{name}: {got:?}");
+            // At the clip's own pace: four seconds of it.
+            assert!(took > Duration::from_millis(3600) && took < Duration::from_millis(5500), "{name}: {took:?}");
+            assert!(bench.damaged.lock().unwrap().is_empty(), "{name}");
+        }
     }
 
     #[test]
-    fn a_switch_too_slow_for_it_leaves_pictures_out_and_keeps_the_sound_in_time() {
+    fn a_decoder_that_is_slow_does_not_run_the_sound_dry_for_good() {
         let bench = Bench::new(0, 0);
-        // Twice as long for a picture as the clip gives it.
-        bench.slow_ms.store(66, SeqCst);
-        let (end, note, took) = play("clip3-hdr.webm", &bench);
+        // Longer for a picture than the clip gives it: everything goes slower, nothing is lost.
+        bench.slow_ms.store(50, SeqCst);
+        let (end, _, took) = play("clip1.webm", &bench);
         assert_eq!(end, Ok(()));
-        let seen = *bench.clip_seen.lock().unwrap();
-        assert!(seen.0 > 20 && seen.0 < 70, "{seen:?}");
-        // What it took up again with were pictures that need none before them.
-        assert!(seen.1 >= 3, "{seen:?}");
-        assert_eq!(seen.2, 151);
-        assert_eq!(note, SLOW);
-        // Not the six seconds that every picture would have taken.
-        assert!(took < Duration::from_millis(4500), "{took:?}");
+        let got = *bench.clip_seen.lock().unwrap();
+        assert_eq!((got.0, got.1, got.2), (120, 4, 201));
+        assert!(took > Duration::from_millis(5500), "{took:?}");
     }
 
     #[test]
-    fn without_that_decoder_it_says_so() {
+    fn a_clip_in_hdr_says_why_it_does_not_play() {
         let bench = Bench::new(0, 0);
-        bench.no_soft.store(true, SeqCst);
         let (end, _, _) = play("clip3-hdr.webm", &bench);
         assert_eq!(end, Err(HDR.to_string()));
-        // One that the Switch's own decoder takes is not sent that way.
-        let bench = Bench::new(0, 0);
-        let (end, note, _) = play("clip1.webm", &bench);
-        assert_eq!((end, note.as_str()), (Ok(()), ""));
-        assert_eq!(*bench.clip_soft.lock().unwrap(), None);
-        assert_eq!(bench.clip_seen.lock().unwrap().0, 120);
+        assert_eq!(bench.clip_seen.lock().unwrap().0, 0);
     }
 }

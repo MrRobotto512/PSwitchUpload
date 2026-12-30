@@ -1031,3 +1031,33 @@ fn a_clip_can_be_read_on_another_thread() {
     let got = std::thread::spawn(move || all(&mut c)).join().unwrap();
     same(&got, &m.want);
 }
+
+#[test]
+fn the_first_bytes_of_a_clip_tell_whether_it_is_in_hdr() {
+    let start = |name: &str| {
+        let mut d = std::fs::read(format!("{}/../test/captures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        d.truncate(4096);
+        d
+    };
+    assert_eq!(super::deep_start(&start("clip1.webm")), Some(false));
+    assert_eq!(super::deep_start(&start("clip3-hdr.webm")), Some(true));
+    // An MP4 clip, something that is not a clip, or too little of one: nothing is said.
+    assert_eq!(super::deep_start(&start("clip2.mp4")), None);
+    assert_eq!(super::deep_start(&[0x1A, 0x45, 0xDF, 0xA3]), None);
+    assert_eq!(super::deep_start(b"not a clip at all"), None);
+    assert_eq!(super::deep_start(&[]), None);
+    // Starts of clips from a real PS5, when there are some (PS5NX_REAL_STARTS: a folder of
+    // *-sdr.start and *-hdr.start files).
+    if let Some(dir) = std::env::var_os("PS5NX_REAL_STARTS") {
+        let mut n = 0;
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if let Some(hdr) = name.strip_suffix(".start").map(|s| s.ends_with("-hdr")) {
+                assert_eq!(super::deep_start(&std::fs::read(f.path()).unwrap()), Some(hdr), "{name}");
+                n += 1;
+            }
+        }
+        assert!(n > 0);
+        eprintln!("real starts looked at: {n}");
+    }
+}
