@@ -263,6 +263,7 @@ static int more_run(unsigned method, const uint8_t *q, uint32_t n, mgmt_ctx_t *c
 }
 #define MORE(name, method) static int name(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return more_run(method, q, n, cx); }
 MORE(run_apps, AVA1_METHOD_APP_LIST)
+MORE(run_appdb, AVA1_METHOD_APP_DB_QUERY)
 MORE(run_saves, AVA1_METHOD_SAVES_LIST)
 MORE(run_shots, AVA1_METHOD_SHOTS_LIST)
 MORE(run_videos, AVA1_METHOD_VIDEOS_LIST)
@@ -277,6 +278,7 @@ MORE(run_cheats_engine, AVA1_METHOD_CHEATS_ENGINE_SET)
 
 static const mgmt_entry_t k_table[] = {
     {AVA1_METHOD_APP_LIST, 34, 35, 0, run_apps},
+    {AVA1_METHOD_APP_DB_QUERY, 34, 35, 0, run_appdb},
     {AVA1_METHOD_SAVES_LIST, 34, 35, 0, run_saves},
     {AVA1_METHOD_SHOTS_LIST, 34, 35, 0, run_shots},
     {AVA1_METHOD_VIDEOS_LIST, 34, 35, 0, run_videos},

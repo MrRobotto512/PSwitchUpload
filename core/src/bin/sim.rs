@@ -224,6 +224,11 @@ fn main() {
             "captures" => assert_eq!(app.shots.shown().len(), n[0] as usize, "{line}"),
             // `hidden 1`: clips in HDR that the list leaves out.
             "hidden" => assert_eq!(app.shots.hidden, n[0] as usize, "{line}"),
+            // `named CUSA00900 Harbor Lights`: the name the captures of that game are shown under.
+            "named" => {
+                let (id, name) = rest.split_once(' ').unwrap();
+                assert_eq!(app.shots.names.get(id).map(String::as_str), Some(name), "{line}: {:?}", app.shots.names);
+            }
             "thumbs" => {
                 let have = app.shots.thumbs.values().filter(|t| matches!(t, Thumb::Have(_))).count();
                 assert_eq!(have, n[0] as usize, "{line}");

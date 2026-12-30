@@ -45,6 +45,7 @@ mod rp_regist_keys;
 pub mod rp_session;
 #[rustfmt::skip]
 pub mod rp_stream;
+mod names;
 pub mod saves;
 pub mod shots;
 #[cfg(not(target_os = "horizon"))]

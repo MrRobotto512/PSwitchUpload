@@ -64,8 +64,8 @@ impl Capture {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// The captures, newest first, the names of the games that are installed, and how many
-    /// clips in HDR were left out.
+    /// The captures, newest first, the names of their games as far as they were found, and how
+    /// many clips in HDR were left out.
     Listed(Result<(Vec<Capture>, HashMap<String, String>, usize), String>),
     /// `None`: it has none that can be shown. `late`: not fetched, the screen had moved on.
     Thumb { path: String, pic: Option<Arc<Bitmap>>, late: bool },
@@ -84,12 +84,6 @@ fn read(entries: &[serde_json::Value], video: bool) -> Vec<Capture> {
 }
 
 impl Inner {
-    /// The names of the installed games by their IDs; empty when the PS5 does not say.
-    pub(crate) async fn game_names(&self) -> HashMap<String, String> {
-        let apps = self.paged(gen::METHOD_APP_LIST, &json!({})).await.unwrap_or_default();
-        apps.iter().filter_map(|a| Some((a["title_id"].as_str()?, a["title_name"].as_str()?))).filter(|(id, n)| !n.is_empty() && n != id).map(|(id, n)| (id.to_string(), n.to_string())).collect()
-    }
-
     /// The captures, and how many clips in HDR were left out of them.
     pub async fn captures(&self) -> Result<(Vec<Capture>, usize), String> {
         let mut v = read(&self.paged(gen::METHOD_SHOTS_LIST, &json!({})).await.map_err(|f| f.text())?, false);
@@ -179,7 +173,10 @@ impl Client {
     pub fn captures(&self) {
         self.go(|i| async move {
             let list = i.captures().await;
-            let names = if list.is_ok() { i.game_names().await } else { HashMap::new() };
+            let names = match &list {
+                Ok((l, _)) => i.capture_names(l).await,
+                Err(_) => HashMap::new(),
+            };
             said(&i, Event::Listed(list.map(|(l, hidden)| (l, names, hidden))));
         });
     }

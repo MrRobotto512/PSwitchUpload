@@ -167,7 +167,8 @@ Joining a Play Room that ps5upload hosts on a computer is not built yet.
 ## Saves
 
 The **Saves** tab lists the save of every game and user on the PS5, newest first, with the game's
-name where the game is installed.
+name where the PS5 has the game on its home screen. A game that is not there any more is listed
+by its ID, as `CUSA00900`, unless the Captures tab found its name earlier.
 
 - **X** backs up the save under the cursor: its folder is copied whole to
   `/switch/ps5upload/saves` on the SD card. Each backup is kept under its date and time.
@@ -216,6 +217,13 @@ screenshots, only clips, or all.
 - **A** on a clip opens it, **A** again plays it from the PS5 without copying it first. While it
   plays: **A** pauses, left and right skip ten seconds, **L** and **R** a minute, **B** stops.
 - **X** copies the file as it is to `/switch/ps5upload/captures` on the SD card.
+
+Under each capture stands the name of its game. The app asks the PS5 for the names of the games
+on its home screen. For a game that is not there any more, it reads the name out of one of that
+game's screenshots: the PS5 writes the game's name into every screenshot it takes. The names found
+are kept in `/switch/ps5upload/game-names.json` on the SD card, so each game is looked up once. A
+game shows its ID, as `PPSA01234`, only when neither gives a name: a deleted game of which the PS5
+has clips but no screenshot.
 
 Clips the PS5 saved as MP4 play, and so do WebM clips with 8 bits a colour: the Switch's video
 decoder reads those. **WebM clips in HDR (10 bits a colour) are not shown in the list**: the
@@ -286,6 +294,7 @@ log says so.
 | Away from home the PS5 is not found | It must be switched on, not in rest mode, with its helper running. At home, look at **Console**, **Tailscale**: both devices must say they are on your network |
 | Tailscale connects, but the PS5 is only reached "relayed" or not at all | The date and time of the Switch must be right: Tailscale's relay servers are checked against them |
 | Tailscale stays on "Connecting" | The network the Switch is on must let it reach the internet; some guest networks need a sign-in page first, which the Switch cannot show |
+| A capture shows an ID like `PPSA01234` and not the game's name | The game is no longer on the PS5 and none of its screenshots is left, so nothing on the PS5 says its name. Press **-** to look again after the list changed |
 | A clip the PS5 has is not in the Captures tab | It is a WebM clip in HDR, which the Switch cannot play: see Screenshots and clips. Clips saved as MP4 are always shown |
 | A clip stutters or its sound drops out | Its file comes over Wi-Fi while it plays: through Tailscale, or on weak Wi-Fi, copy it to the SD card with **X** instead |
 | Saves, Cheats or Captures say the helper is too old | **Send the helper again** on the Console tab |

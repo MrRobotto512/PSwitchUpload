@@ -51,7 +51,8 @@ if [ -n "${SIM_MORE:-}" ]; then
     if [ -n "${6:-}" ]; then cp "$cap/$6" "$a/thumbnails/$1/$d/$5.$e.$([ "${6##*.}" = jxr ] && echo jxr || echo jpeg)"; fi
   }
   one photo shot1.jpg PPSA01234 001 20261224_183000_00000001 shot1.jpg
-  one photo shot2.jpg PPSA05678 002 20261225_101500_00000002 shot2.jpg
+  # The newest screenshot of this game says the game's name, as one from a real PS5 does.
+  one photo shot2-named.jpg PPSA05678 002 20261225_101500_00000002 shot2.jpg
   one photo shot3.jxr PPSA01234 003 20261226_200100_00000003 shot3.jxr
   one video clip1.webm PPSA01234 004 20261227_090000_00000004 clip1.jpg
   one video clip2.mp4 CUSA00900 005 20261227_213000_00000005 clip2.jpg
@@ -62,6 +63,9 @@ if [ -n "${SIM_MORE:-}" ]; then
   # A small one in HDR (10 bits a colour), with its thumbnail in HDR as the PS5 keeps it.
   one photo shot4-hdr.jxr PPSA05678 009 20261218_080000_00000009 shot4-hdr.jxr
   for n in $(seq 10 24); do one photo shot$((n % 2 + 1)).jpg PPSA0$((n % 2 * 4444 + 1234)) 0$n 202611${n}_1200${n}_000000$n shot$((n % 2 + 1)).jpg; done
+  # A game's description, where the console keeps it.
+  mkdir -p "$work/ps5/user/appmeta/CUSA00900"
+  printf '{"titleId":"CUSA00900","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Harbor Lights"}}}' > "$work/ps5/user/appmeta/CUSA00900/param.json"
   printf '{"name":"Star Courier","id":"PPSA01234","version":"01.00","process":"eboot.bin","mods":[%s,%s,%s,%s]}' "$(m "Infinite fuel")" "$(m "Max credits")" "$(m "A broken cheat")" "$(m "Speed x2 (old version)")" > "$c/PPSA01234_01.00.json"
 fi
 FAKEPS5_RP="$sd/.x/state/rp" FAKEPS5_PAD="$sd/.x/state/pad" setsid "$target/fakeps5/release/fakeps5" "$work/ps5" "$sd/.x/state" ${FAKE_HELPER:+--helper} --port "$port" --loader-port $((port + 2)) 2> "$work/ps5.log" &

@@ -6,6 +6,8 @@
 //! What a test sets from outside, each a file in the state folder:
 //!   `game`: the title id of the game that is "running"; absent: none.
 //!   `page`: how many entries a paged list gives at a time (default 1000).
+//!   `gone`: the title ids of games that were deleted from the console, with spaces between:
+//!           its own list of games (`app.db_query`) no longer has them.
 use std::collections::{BTreeSet, HashMap};
 use std::os::raw::c_int;
 use std::path::{Path, PathBuf};
@@ -119,9 +121,27 @@ fn captures(kind: &str, ends: &[&str]) -> Value {
     json!({ "items": all })
 }
 
+/// As the real helper answers: every folder of /user/app, and a name only for a game it was
+/// shown the folder of. One the console installed itself has its ID for a name.
 fn apps() -> Value {
-    let named = [("PPSA01234", "Star Courier"), ("PPSA05678", "Moon Garden"), ("CUSA00900", "Harbor Lights"), ("NPXS40028", "NPXS40028")];
-    json!({ "apps": named.iter().map(|(id, n)| json!({"title_id": id, "title_name": n, "src": "", "image_backed": false})).collect::<Vec<_>>() })
+    let named = [("PPSA01234", "PPSA01234", ""), ("PPSA05678", "PPSA05678", ""), ("PPSA09999", "Tin Sparrow", "/data/homebrew/PPSA09999"), ("CUSA00900", "CUSA00900", ""), ("NPXS40028", "NPXS40028", "")];
+    json!({ "apps": named.iter().map(|(id, n, src)| json!({"title_id": id, "title_name": n, "src": src, "image_backed": false})).collect::<Vec<_>>() })
+}
+
+/// The console's own list of what is on its home screen (`app.db_query`): the window asked
+/// for, with `next` and `more` in the answer itself, as the helper writes them.
+fn appdb(ask: &Value) -> Value {
+    let gone = state("gone").unwrap_or_default();
+    let all: Vec<Value> = [("CUSA00900", "Harbor Lights"), ("NPXS40028", ""), ("PPSA01234", "Star Courier"), ("PPSA05678", "Moon Garden")]
+        .iter()
+        .filter(|(id, _)| !gone.split(' ').any(|g| g == *id))
+        .map(|(id, n)| json!({"title_id": id, "app_id": 0, "name": n}))
+        .collect();
+    let size = state("page").and_then(|s| s.parse().ok()).unwrap_or(1000usize);
+    let offset = ask["offset"].as_u64().unwrap_or(0) as usize;
+    let window: Vec<Value> = all.iter().skip(offset).take(size).cloned().collect();
+    let next = offset + window.len();
+    json!({"apps": window, "source": "sqlite", "offset": offset, "next": next, "more": next < all.len(), "truncated": false, "total": all.len()})
 }
 
 /// A paged answer: the window of its one array that was asked for, and whether more follows.
@@ -266,6 +286,7 @@ pub unsafe extern "C" fn fake_more(method: u32, body: *const u8, n: usize, out: 
     };
     let answer = match method {
         51 => paged(apps()),
+        56 => appdb(&ask),
         64 => paged(saves()),
         65 => paged(captures("photo", &["jxr", "jpg", "jpeg"])),
         66 => paged(captures("video", &["webm", "mp4", "mov"])),

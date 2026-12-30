@@ -163,12 +163,10 @@ impl Inner {
     pub async fn saves(&self) -> Result<Vec<Save>, String> {
         let mut v = read(&self.paged(gen::METHOD_SAVES_LIST, &json!({})).await.map_err(|f| f.text())?);
         // Names are a help, not a need: an old helper or a refusal leaves the ids.
-        if let Ok(apps) = self.paged(gen::METHOD_APP_LIST, &json!({})).await {
-            let names: HashMap<&str, &str> = apps.iter().filter_map(|a| Some((a["title_id"].as_str()?, a["title_name"].as_str()?))).filter(|(id, n)| !n.is_empty() && n != id).collect();
-            for s in &mut v {
-                if let Some(n) = names.get(s.title_id.as_str()) {
-                    s.name = n.to_string();
-                }
+        let names = self.game_names().await;
+        for s in &mut v {
+            if let Some(n) = names.get(s.title_id.as_str()) {
+                s.name = n.clone();
             }
         }
         if let Ok(t) = self.ask(gen::METHOD_USER_LIST, &serde_json::Value::Null).await {

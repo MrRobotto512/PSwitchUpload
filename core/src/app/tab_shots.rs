@@ -76,7 +76,7 @@ impl Shots {
         (all.len() - clips, clips)
     }
 
-    /// The game a capture is of: its name when it is installed, else its ID.
+    /// The game a capture is of: its name when one was found, else its ID.
     pub fn game<'a>(&'a self, c: &'a Capture) -> &'a str {
         self.names.get(c.title_id()).map_or(c.title_id(), String::as_str)
     }

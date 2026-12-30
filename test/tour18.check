@@ -13,3 +13,10 @@ hdr = sorted(p.rsplit("/", 1)[1] for p, v in d.items() if v)
 assert hdr == ["20261228_120000_00000006.webm"] and list(d.values()).count(False) == 1, d
 PY
 echo "CHECK: the clip in HDR is remembered as one"
+# The names found for the games with captures are kept too.
+python3 - "$sd/switch/ps5upload/game-names.json" <<'PY' || { echo "CHECK: the games' names were not kept right"; exit 1; }
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d == {"PPSA01234": "Star Courier", "PPSA05678": "Moon Garden", "CUSA00900": "Harbor Lights"}, d
+PY
+echo "CHECK: the games' names are kept"

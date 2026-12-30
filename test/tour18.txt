@@ -10,12 +10,19 @@ press A
 code /.x/state/code
 settle
 wait 200
+# Two of the games were deleted from the console since: its list of games names one only.
+put /.x/state/gone PPSA05678 CUSA00900
 press R 5
 settle
 # The newest capture is a clip in HDR, which the Switch cannot play: it is not in the list, and
 # the list says that one is left out.
 captures 23
 hidden 1
+# Each game under its name: from the console's list, from a screenshot of the game, and from
+# the game's description.
+named PPSA01234 Star Courier
+named PPSA05678 Moon Garden
+named CUSA00900 Harbor Lights
 # All fifteen on the screen have a picture but the JPEG XR whose thumbnail is gone.
 thumbs 14
 shot 110-captures
