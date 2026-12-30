@@ -16,6 +16,13 @@ use crate::update::{newer, Release, VERSION};
 use crate::sys::size_text;
 use crate::transfer::{Job, State, Transfer};
 
+mod tab_cheats;
+mod tab_saves;
+mod tab_shots;
+pub use tab_cheats::{Cheats, Find, Game};
+pub use tab_saves::Saves;
+pub use tab_shots::{Kind, Shots, Thumb, View, COLS as SHOT_COLS, ROWS as SHOT_ROWS};
+
 pub mod key {
     pub const A: u32 = 1;
     pub const B: u32 = 2;
@@ -62,9 +69,12 @@ pub enum Tab {
     Play,
     Files,
     Transfers,
+    Saves,
+    Cheats,
+    Captures,
     Console,
 }
-pub const TABS: [Tab; 4] = [Tab::Play, Tab::Files, Tab::Transfers, Tab::Console];
+pub const TABS: [Tab; 7] = [Tab::Play, Tab::Files, Tab::Transfers, Tab::Saves, Tab::Cheats, Tab::Captures, Tab::Console];
 
 /// What a touched part of the screen stands for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,6 +155,20 @@ pub enum Then {
     TailSearch,
     /// Asks for the Tailscale address of the saved PS5 at this address.
     AskTail(String),
+    /// Asks which game to look for in the community's cheat lists.
+    CheatFind,
+    CheatAskRemove,
+    /// Removes the cheat files of the game with this ID from the PS5.
+    CheatRemove(String),
+    SaveBackup(crate::saves::Save),
+    SaveRestoreMenu(crate::saves::Save),
+    SaveDeleteMenu(crate::saves::Save),
+    SaveAskRestore(crate::saves::Save, crate::saves::Backup),
+    SaveRestore(crate::saves::Save, crate::saves::Backup),
+    SaveAskDelete(crate::saves::Backup),
+    SaveDelete(crate::saves::Backup),
+    /// Copies a screenshot or a clip to the SD card.
+    ShotCopy(crate::shots::Capture),
 }
 
 /// How a saved PS5's state reads on the first screen.
@@ -207,6 +231,8 @@ enum Ask {
     Name(String),
     /// The Tailscale address of the saved PS5 at this address.
     Tail(String),
+    /// What to look for in the community's cheat lists.
+    CheatQuery,
 }
 
 /// How long a PS5's own name may be: it has to fit its row.
@@ -395,6 +421,9 @@ pub struct App {
     /// Whether each saved PS5 answered when it was last asked, for the first screen.
     presence: std::collections::HashMap<String, Presence>,
     presence_asked: u64,
+    pub cheats: Cheats,
+    pub saves: Saves,
+    pub shots: Shots,
 }
 
 impl App {
@@ -457,6 +486,9 @@ impl App {
             tail_asked: 0,
             presence: Default::default(),
             presence_asked: 0,
+            cheats: Cheats::default(),
+            saves: Saves::default(),
+            shots: Shots::default(),
         }
     }
 
@@ -525,7 +557,10 @@ impl App {
             out |= BUSY;
             p.play.menu(self.dialog.is_some());
         }
-        if self.in_game() {
+        if self.clip_on_screen() {
+            // A clip's pictures are shown as a game's are, with the app's own drawing on top.
+            out |= PLAY | OVERLAY | BUSY;
+        } else if self.in_game() {
             out |= PLAY;
             let over = scene || self.dialog.is_some() || self.stats().is_some();
             // Nothing over the game: nothing to draw, only to take away.
@@ -554,7 +589,16 @@ impl App {
 
     /// Nothing is loading or being asked: used by the test driver.
     pub fn idle(&self) -> bool {
-        let loading = self.linked.is_some() && self.panes.iter().any(|p| p.list.is_none());
+        let mut loading = self.linked.is_some() && self.panes.iter().any(|p| p.list.is_none());
+        if self.linked.is_some() {
+            let c = &self.cheats;
+            loading |= match self.tab {
+                Tab::Saves => self.saves.list.is_none() || self.saves.busy.is_some(),
+                Tab::Cheats => c.titles.is_none() || c.open.as_ref().is_some_and(|g| g.mods.is_none() || g.switching.is_some()) || c.find.as_ref().is_some_and(|f| f.found.is_none() || f.adding.is_some()),
+                Tab::Captures => self.shots.list.is_none() || self.shots_loading(),
+                _ => false,
+            };
+        }
         !loading && !self.scan.busy && self.check.is_none() && !self.dialog.as_ref().is_some_and(|d| d.spin)
     }
 
@@ -626,6 +670,10 @@ impl App {
     /// The game's screen could not be opened.
     pub fn no_screen(&mut self) {
         self.playing = None;
+        // A clip asked for that screen just as a game does.
+        if let Some(v) = &mut self.shots.view {
+            v.play = None;
+        }
         self.dialog = None;
         self.dirty = true;
         self.tell("No picture", "The Switch could not open its screen for video. Close PS5Upload and start it again in title mode: hold R while opening a game.");
@@ -642,7 +690,15 @@ impl App {
                 self.dirty = true;
             }
         }
-        let spinning = self.dialog.as_ref().is_some_and(|d| d.spin) || self.scan.busy;
+        let c = &self.cheats;
+        let working = self.linked.is_some()
+            && match self.tab {
+                Tab::Saves => self.saves.busy.is_some(),
+                Tab::Cheats => c.find.as_ref().is_some_and(|f| f.found.is_none() || f.adding.is_some()) || c.open.as_ref().is_some_and(|g| g.switching.is_some()),
+                Tab::Captures => self.shots_loading(),
+                _ => false,
+            };
+        let spinning = self.dialog.as_ref().is_some_and(|d| d.spin) || self.scan.busy || working;
         let every = if spinning { 50 } else { 250 };
         if self.ms < self.ticked + every {
             return;
@@ -695,6 +751,15 @@ impl App {
             self.asked_hw = self.ms;
             self.client.hardware();
         }
+        if self.linked.is_some() && self.tab == Tab::Cheats {
+            self.cheats_tick();
+        }
+        if self.linked.is_some() && self.tab == Tab::Captures {
+            self.shots_tick();
+            // A playing clip's bar moves on.
+            self.dirty |= self.clip_on_screen();
+        }
+
     }
 
     fn measure(&mut self, t: &Transfer) {
@@ -993,6 +1058,7 @@ impl App {
                 self.asked_hw = 0;
                 self.client.volumes();
                 self.play_switch = None;
+                (self.cheats, self.saves, self.shots) = Default::default();
                 self.look_at_switch(Why::Show);
                 let left = self.transfers().iter().filter(|t| t.state() == State::Paused && t.job().host == host).count();
                 match left {
@@ -1133,6 +1199,9 @@ impl App {
                     _ => self.dialog = None,
                 }
             }
+            Event::Cheats(e) => self.cheats_event(e),
+            Event::Saves(e) => self.saves_event(e),
+            Event::Shots(e) => self.shots_event(e),
             Event::Lost => self.up = false,
             Event::Back => {
                 self.up = true;
@@ -1296,6 +1365,10 @@ impl App {
         if self.linked.is_none() {
             return self.home_key(k);
         }
+        // A capture over the whole screen has every button, L and R too.
+        if self.tab == Tab::Captures && self.shots.view.is_some() {
+            return self.shots_key(k);
+        }
         let at = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
         match k {
             key::L => self.show(TABS[(at + TABS.len() - 1) % TABS.len()]),
@@ -1304,6 +1377,9 @@ impl App {
                 Tab::Play => self.play_key(k),
                 Tab::Files => self.files_key(k),
                 Tab::Transfers => self.transfers_key(k),
+                Tab::Saves => self.saves_key(k),
+                Tab::Cheats => self.cheats_key(k),
+                Tab::Captures => self.shots_key(k),
                 Tab::Console => self.console_key(k),
             },
         }
@@ -1317,6 +1393,15 @@ impl App {
         if t == Tab::Console {
             self.asked_hw = 0;
             self.client.volumes();
+        }
+        if t == Tab::Saves {
+            self.saves_show();
+        }
+        if t == Tab::Cheats {
+            self.cheats_show();
+        }
+        if t == Tab::Captures {
+            self.shots_show();
         }
     }
 
@@ -1924,6 +2009,16 @@ impl App {
                 (false, _) => self.home_cur = i,
                 (_, Tab::Play) => self.play_cur = i,
                 (_, Tab::Transfers) => self.xfer_cur = i,
+                (_, Tab::Saves) => self.saves.cur = i,
+                (_, Tab::Captures) => self.shots.cur = i,
+                (_, Tab::Cheats) => {
+                    let c = &mut self.cheats;
+                    match (&mut c.find, &mut c.open) {
+                        (Some(f), _) => f.cur = i,
+                        (None, Some(g)) => g.cur = i,
+                        _ => c.cur = i,
+                    }
+                }
                 _ => self.con_cur = i,
             },
             Hit::Option(i) => {
@@ -2055,6 +2150,7 @@ impl App {
                 self.xfer_cur = 0;
             }
             Then::Disconnect => {
+                self.shots.view = None;
                 self.client.inner.queue.pause_all();
                 self.client.disconnect();
                 self.linked = None;
@@ -2096,6 +2192,10 @@ impl App {
                 let carry = self.carry.take();
                 if self.playing.is_some() {
                     return;
+                }
+                // A clip that was just closed may still hold the video decoder for a moment.
+                if crate::clipplay::busy() {
+                    return self.say("A clip is still closing. Try again in a moment.", false);
                 }
                 let Some(k) = self.saved_play.keys(&host).cloned() else { return self.run(Then::PairPlay(host, false)) };
                 // Known to be off: asked at once, not after the PS5 has refused. The permission
@@ -2167,6 +2267,11 @@ impl App {
                 self.busy("Looking for your PS5s on Tailscale", "", Then::Nothing);
                 self.client.tail_search(true);
             }
+            Then::CheatFind => self.cheats_ask(),
+            Then::CheatAskRemove => self.cheats_ask_remove(),
+            Then::CheatRemove(id) => self.client.cheat_remove(id),
+            Then::ShotCopy(c) => self.shots_copy(c),
+            t @ (Then::SaveBackup(_) | Then::SaveRestoreMenu(_) | Then::SaveDeleteMenu(_) | Then::SaveAskRestore(..) | Then::SaveRestore(..) | Then::SaveAskDelete(_) | Then::SaveDelete(_)) => self.saves_run(t),
             Then::AskTail(host) => {
                 let now = self.home.iter().find(|c| c.host == host).map_or(String::new(), |c| c.tail.clone());
                 self.type_in(Ask::Tail(host), "This PS5's Tailscale address (100.x.x.x); empty: none", if now.is_empty() { "100.".into() } else { now }, 2, 15);
@@ -2349,6 +2454,10 @@ impl App {
                     _ => self.question("That is no Tailscale address", format!("“{t}” is not one: they start with 100 and look like 100.101.102.103. The PS5's own is shown in its Console tab under Tailscale, and in the list of your devices at Tailscale."), vec![choice("Type it again", Then::AskTail(host)), choice("Cancel", Then::Nothing)]),
                 },
             },
+            Ask::CheatQuery => {
+                let q: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
+                self.cheats_search(q);
+            }
             Ask::Name(host) => {
                 let name: String = text.chars().filter(|c| !c.is_control()).take(NAME_MAX as usize).collect();
                 self.name_ps5(&host, name.trim());

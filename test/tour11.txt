@@ -8,7 +8,7 @@ press A
 code /.x/state/code
 settle
 wait 200
-press R 3
+press L
 press DOWN 2
 press A
 wait 300
@@ -28,7 +28,7 @@ wait 200
 linked Den upstairs, the one wi
 saved Den upstairs, the one wi
 shot 99-linked
-press R 3
+press L
 press A
 wait 300
 # A closed keyboard changes nothing; the PS5's own name comes back when asked.

@@ -1,0 +1,19 @@
+#!/bin/bash
+# After tour17: the restored save is the first one again, byte for byte, and the copies on the
+# SD card are where they belong.
+set -euo pipefail
+ps5=$1; sd=$2; work=$3
+save="$ps5/user/home/10000001/savedata_prospero/PPSA01234"
+diff -r "$work/save-first" "$save" || { echo "CHECK: the restored save differs from the one backed up"; exit 1; }
+b=$(ls -d "$sd"/switch/ps5upload/saves/PS5-*/10000001/PPSA01234/*/ | wc -l)
+[ "$b" = 1 ] || { echo "CHECK: $b backups of PPSA01234 left on the SD card, 1 expected"; ls -R "$sd/switch/ps5upload/saves" | head -40; exit 1; }
+one=$(ls -d "$sd"/switch/ps5upload/saves/PS5-*/10000001/PPSA01234/*/)
+diff -r "$work/save-first" "$one/PPSA01234" || { echo "CHECK: the backup on the SD card differs from the save"; exit 1; }
+[ -f "$one/backup.json" ] || { echo "CHECK: the backup has no record"; exit 1; }
+ls "$sd"/switch/ps5upload/saves/PS5-*/10000001/CUSA00900/*/CUSA00900/sdimg_SLOT1 > /dev/null || { echo "CHECK: the PS4 save was not backed up"; exit 1; }
+c="$ps5/data/ps5upload/cheats"
+[ ! -e "$c/shn/CUSA00900_01.10.shn" ] || { echo "CHECK: a file the list had not was written"; exit 1; }
+[ -f "$c/json/CUSA00900_01.10.json" ] || { echo "CHECK: the cheat file that was added is not on the PS5"; exit 1; }
+[ ! -e "$c/json/CUSA00901_01.00.json" ] || { echo "CHECK: a damaged cheat file reached the PS5"; exit 1; }
+[ ! -e "$c/json/PPSA01234_01.00.json" ] || { echo "CHECK: the removed game's cheat file is still on the PS5"; exit 1; }
+echo "CHECK: saves and cheats are as expected"

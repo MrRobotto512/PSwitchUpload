@@ -32,11 +32,11 @@ wait 150
 shot 08-running
 until is on the PS5
 shot 09-done
-press R
+press R 4
 wait 500
 shot 10-console
 time
-press L 2
+press L 5
 press RIGHT
 press ZR
 press ZR

@@ -29,7 +29,7 @@ wait 150
 pad
 wait 1500
 shot menu
-press DOWN 5
+press UP
 press B
 game off
 settle
@@ -51,6 +51,53 @@ wait 200
 shot transfer
 until is on the PS5
 wait 6000
+press R
+settle
+shot saves
+press X
+wait 400
+settle
+until backed up
+wait 3600
+press A
+wait 100
+shot save-options
+press B
+press R
+settle
+press Y
+until engine is on
+put /switch/.x/state/game PPSA01234
+wait 4600
+# The running game is listed first now; the cursor stayed on its own.
+press UP
+press A
+settle
+press A
+settle
+press DOWN 2
+press A
+settle
+wait 4600
+shot cheats
+press B
+press R
+settle
+shot captures
+press RIGHT
+press A
+settle
+shot screenshot
+press B
+press LEFT
+press A
+wait 100
+press A
+clip playing
+wait 1500
+shot clip
+press B
+press B
 press R
 wait 4000
 shot console

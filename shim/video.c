@@ -31,6 +31,7 @@ static AVBufferRef *g_hw;
 static AVPacket *g_pkt;
 static AVFrame *g_out;
 static bool g_told;
+static uint32_t g_crop_r, g_crop_b; // columns and lines of each picture that are not shown (a clip's)
 
 static void av_line(void *p, int level, const char *fmt, va_list ap) {
     static unsigned n;
@@ -66,9 +67,13 @@ void ps5nx_video_close(void) {
     av_buffer_unref(&g_hw);
 }
 
-int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible) {
+// `codec`: 0 H.264, 1 H.265, 2 VP9 (a clip the PS5 recorded).
+int ps5nx_video_open(int codec, uint32_t w, uint32_t h, int compatible) {
+    static const char *const names[] = {"H.264", "H.265", "VP9"};
+    static const enum AVCodecID ids[] = {AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_VP9};
+    if (codec < 0 || codec > 2) return -1;
     av_log_set_callback(av_line);
-    const AVCodec *c = avcodec_find_decoder(hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
+    const AVCodec *c = avcodec_find_decoder(ids[codec]);
     if (!c || !(g_dec = avcodec_alloc_context3(c))) return -1;
     int rc = av_hwdevice_ctx_create(&g_hw, AV_HWDEVICE_TYPE_NVTEGRA, NULL, NULL, 0);
     if (rc < 0) {
@@ -88,14 +93,20 @@ int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible) {
     g_pkt = av_packet_alloc();
     g_out = av_frame_alloc();
     if (rc < 0 || !g_pkt || !g_out) {
-        LOG("the %s decoder does not open: %d", hevc ? "H.265" : "H.264", rc);
+        LOG("the %s decoder does not open: %d", names[codec], rc);
         ps5nx_video_close();
         return rc < 0 ? rc : -1;
     }
     __atomic_store_n(&g_copy, compatible != 0, __ATOMIC_RELAXED);
+    ps5nx_video_crop(0, 0);
     g_told = false;
-    LOG("decoder open: %s %ux%u%s", hevc ? "H.265" : "H.264", w, h, compatible ? ", copying" : "");
+    LOG("decoder open: %s %ux%u%s", names[codec], w, h, compatible ? ", copying" : "");
     return 0;
+}
+
+void ps5nx_video_crop(uint32_t right, uint32_t bottom) {
+    __atomic_store_n(&g_crop_r, right, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_crop_b, bottom, __ATOMIC_RELAXED);
 }
 
 void ps5nx_video_sharp(int level) { __atomic_store_n(&g_sharp, level < 0 ? 0 : level > 3 ? 3 : level, __ATOMIC_RELAXED); }
@@ -380,12 +391,15 @@ static void constants(Constants *k, const AVFrame *f, float stored_w, float stor
     bool full = f->color_range == AVCOL_RANGE_JPEG;
     float kg = 1 - kr - kb, ys = full ? 1 : 255.f / 219, cs = full ? 1 : 255.f / 224, y0 = full ? 0 : 16.f / 255, c0 = 128.f / 255;
     float rv = 2 * (1 - kr) * cs, bu = 2 * (1 - kb) * cs, gu = -bu * kb / kg, gv = -rv * kr / kg;
+    // What is shown of it: a clip's file may say that its last lines are not picture.
+    uint32_t cr = __atomic_load_n(&g_crop_r, __ATOMIC_RELAXED), cb = __atomic_load_n(&g_crop_b, __ATOMIC_RELAXED);
+    float w = (float)(cr < (uint32_t)f->width / 2 ? (uint32_t)f->width - cr : (uint32_t)f->width), h = (float)(cb < (uint32_t)f->height / 2 ? (uint32_t)f->height - cb : (uint32_t)f->height);
     *k = (Constants){
         {ys, 0, rv, -ys * y0 - rv * c0}, {ys, gu, gv, -ys * y0 - (gu + gv) * c0}, {ys, bu, 0, -ys * y0 - bu * c0},
-        {f->width / stored_w, f->height / stored_h, (f->width - 0.5f) / stored_w, (f->height - 0.5f) / stored_h},
+        {w / stored_w, h / stored_h, (w - 0.5f) / stored_w, (h - 0.5f) / stored_h},
         // Colour sits on every second column's own place, not between two.
-        {0.5f / stored_w, 0, (f->width - 1) / stored_w, (f->height - 1) / stored_h},
-        {(float)f->width, (float)f->height, 1 / stored_w, 1 / stored_h},
+        {0.5f / stored_w, 0, (w - 1) / stored_w, (h - 1) / stored_h},
+        {w, h, 1 / stored_w, 1 / stored_h},
         {sharp >= 3 ? 1.0f : sharp == 2 ? 0.5f : 0, 0, 0, 0},
     };
 }

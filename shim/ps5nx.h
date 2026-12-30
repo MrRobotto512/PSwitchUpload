@@ -47,12 +47,17 @@ int ps5nx_space(uint64_t *free, uint64_t *total);
 uint32_t ps5nx_ip(void);
 uint32_t ps5nx_link(void);
 void ps5nx_log(const char *line);
-int ps5nx_video_open(int hevc, uint32_t w, uint32_t h, int compatible);
+// `codec`: 0 H.264, 1 H.265, 2 VP9.
+int ps5nx_video_open(int codec, uint32_t w, uint32_t h, int compatible);
 // A picture smaller than the screen: 0 stretched, 1 enlarged along its edges, 2 sharpened too, 3 more.
 void ps5nx_video_sharp(int level);
+// Columns at the right and lines at the bottom of the next pictures that are not shown.
+void ps5nx_video_crop(uint32_t right, uint32_t bottom);
 int ps5nx_video(const uint8_t *au, size_t len);
 void ps5nx_video_close(void);
 int ps5nx_audio_open(uint32_t rate, uint32_t channels, uint32_t frame);
+// A clip's AAC sound instead of Opus; the packets go through ps5nx_audio all the same.
+int ps5nx_audio_open_aac(uint32_t rate, uint32_t channels, const uint8_t *config, size_t len);
 void ps5nx_audio(const uint8_t *packet, size_t len);
 uint32_t ps5nx_audio_queued(void);
 void ps5nx_audio_close(void);

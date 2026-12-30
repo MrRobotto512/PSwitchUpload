@@ -15,8 +15,11 @@ pub mod app_gen; // copied from ps5upload (engine/crates/ps5upload-ava1), genera
 pub mod app;
 mod around;
 pub mod away;
+pub mod cheats;
 pub use around::*;
 pub mod client;
+pub mod clip;
+pub mod clipplay;
 #[rustfmt::skip]
 pub mod ddp; // copied from ps5upload, like rp_* and remoteplay
 pub mod discover;
@@ -25,6 +28,7 @@ pub mod gfx;
 pub mod guest;
 pub mod launch;
 pub mod local;
+pub mod pic;
 pub mod play;
 pub mod portal;
 #[cfg(test)]
@@ -41,6 +45,8 @@ mod rp_regist_keys;
 pub mod rp_session;
 #[rustfmt::skip]
 pub mod rp_stream;
+pub mod saves;
+pub mod shots;
 #[cfg(not(target_os = "horizon"))]
 pub mod standin;
 pub mod sys;

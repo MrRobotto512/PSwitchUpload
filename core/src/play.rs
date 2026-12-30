@@ -288,6 +288,16 @@ pub trait Machine: Send + Sync {
     fn rumble(&self, strong: u8, weak: u8);
     /// This thread must not wait behind others.
     fn urgent(&self) {}
+    /// A decoder for the pictures of a clip the PS5 recorded: VP9, else H.264. False: there is none.
+    fn clip_open(&self, _vp9: bool, _w: u32, _h: u32) -> bool {
+        false
+    }
+    /// Columns at the right and lines at the bottom of a clip's pictures that are not shown.
+    fn clip_crop(&self, _right: u32, _bottom: u32) {}
+    /// A clip's AAC sound, with the stream's own description; its packets then go to `audio`.
+    fn clip_sound(&self, _rate: u32, _channels: u32, _config: &[u8]) -> bool {
+        false
+    }
 }
 
 // ---- the controller

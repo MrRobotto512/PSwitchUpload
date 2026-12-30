@@ -8,8 +8,11 @@ use std::os::raw::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
+mod more;
+
 extern "C" {
     fn fake_setup(vols: *const c_char, code: *const c_char, pairing_s: u32, key: *const u8, token: *const u8) -> c_int;
+    fn fake_root_is_slash();
 }
 
 fn hex(b: &[u8]) -> String {
@@ -26,6 +29,7 @@ fn helper(root: &Path, state: &Path, port: u16, launch: Option<(String, String)>
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     std::fs::create_dir_all(state.join("jobs")).unwrap();
+    more::set(root, state);
     let peers = state.join("peers");
     let vol = |p: &str, fs: &str, total: u64, free: u64| {
         format!(r#"{{"path":"{}/{p}","mount_from":"/dev/x","fs_type":"{fs}","total_bytes":{total},"free_bytes":{free},"writable":true,"is_placeholder":false}}"#, root.display().to_string().trim_end_matches('/'))
@@ -44,6 +48,9 @@ fn helper(root: &Path, state: &Path, port: u16, launch: Option<(String, String)>
     let _ = std::fs::remove_file(&code);
     unsafe {
         assert_eq!(fake_setup(c(&vols).as_ptr(), c(code.to_str().unwrap()).as_ptr(), window, k, t), 0);
+        if root == Path::new("/") {
+            fake_root_is_slash();
+        }
         let rc = ffi::ava1_test_server_start_data([0x42u8; 32].as_ptr(), c(peers.to_str().unwrap()).as_ptr(),
             c(state.join("jobs").to_str().unwrap()).as_ptr(), 2000, 12000, 10000, 0, port, 0);
         assert!(rc > 0, "the server did not start: {rc}");

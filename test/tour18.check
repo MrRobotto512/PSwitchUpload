@@ -1,0 +1,6 @@
+#!/bin/bash
+# After tour18: the copied screenshot is the PS5's own file.
+set -euo pipefail
+ps5=$1; sd=$2
+cmp "$ps5/user/av_contents/photo/NPXS40028/PPSA05678/002/20261225_101500_00000002.jpg" "$sd/switch/ps5upload/captures/20261225_101500_00000002.jpg" || { echo "CHECK: the copy on the SD card differs"; exit 1; }
+echo "CHECK: the capture was copied whole"

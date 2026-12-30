@@ -135,8 +135,11 @@ fn connect(u: &Url) -> Result<Box<dyn Wire>, String> {
     Err(plain(&last))
 }
 
+/// What `get` says when GitHub has nothing at the address.
+pub(crate) const NOT_THERE: &str = "There is no release on GitHub.";
+
 /// Fetches `url` and hands its body to `each` in pieces; `each` says whether to go on.
-fn get(url: &str, each: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result<(), String> {
+pub(crate) fn get(url: &str, each: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result<(), String> {
     let mut url = url.to_string();
     for _ in 0..6 {
         let u = parse(&url)?;
@@ -165,7 +168,7 @@ fn get(url: &str, each: &mut dyn FnMut(&[u8]) -> Result<bool, String>) -> Result
                 continue;
             }
             "403" | "429" => return Err("GitHub is taking no more questions from this network for now. Try again in an hour.".into()),
-            "404" => return Err("There is no release on GitHub.".into()),
+            "404" => return Err(NOT_THERE.into()),
             c => return Err(format!("GitHub answered with error {c}. Try again later.")),
         }
         let cut = || "The connection to GitHub was lost. Try again.".to_string();

@@ -73,7 +73,9 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
 fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
     use crate::play::{Machine, Pad};
     extern "C" {
-        fn ps5nx_video_open(hevc: i32, w: u32, h: u32, compatible: i32) -> i32;
+        fn ps5nx_video_open(codec: i32, w: u32, h: u32, compatible: i32) -> i32;
+        fn ps5nx_video_crop(right: u32, bottom: u32);
+        fn ps5nx_audio_open_aac(rate: u32, channels: u32, config: *const u8, len: usize) -> i32;
         fn ps5nx_video_sharp(level: i32);
         fn ps5nx_video(au: *const u8, len: usize) -> i32;
         fn ps5nx_video_close();
@@ -122,6 +124,15 @@ fn machine() -> std::sync::Arc<dyn crate::play::Machine> {
         }
         fn urgent(&self) {
             unsafe { ps5nx_urgent() }
+        }
+        fn clip_open(&self, vp9: bool, w: u32, h: u32) -> bool {
+            unsafe { ps5nx_video_open(if vp9 { 2 } else { 0 }, w, h, 0) == 0 }
+        }
+        fn clip_crop(&self, right: u32, bottom: u32) {
+            unsafe { ps5nx_video_crop(right, bottom) }
+        }
+        fn clip_sound(&self, rate: u32, channels: u32, config: &[u8]) -> bool {
+            unsafe { ps5nx_audio_open_aac(rate, channels, config.as_ptr(), config.len()) == 0 }
         }
     }
     std::sync::Arc::new(Switch)

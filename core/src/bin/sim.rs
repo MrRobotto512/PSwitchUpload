@@ -24,6 +24,10 @@ fn main() {
     let (c, rx) = Client::new(cfg).unwrap();
     let bench = standin::Bench::new(10_000, 60);
     let mut ps5: Option<standin::Console> = None;
+    // PS5NX_CHEAT_LISTS=1: the community's cheat lists come from this computer, not from GitHub.
+    if std::env::var_os("PS5NX_CHEAT_LISTS").is_some() {
+        ps5nx_core::cheats::test_lists(standin::cheat_lists());
+    }
     let mut app = App::new(c, rx, std::env::var("LIGHT").is_ok(), bench.clone());
     let mut cv = Canvas::new(Fonts::new(fonts));
     let t0 = Instant::now();
@@ -195,6 +199,74 @@ fn main() {
             }
             // Remote Play's switches on the PS5: `rp 0 1` is off for all, `rp 1 0` off for its user.
             "rp" => std::fs::write(std::env::var("PS5NX_RP").unwrap(), rest).unwrap(),
+            // Writes a file: `put /.x/state/game PPSA01234` (what the stand-in PS5 reads, see test/fakeps5/src/more.rs).
+            "put" => {
+                let (path, text) = rest.split_once(' ').unwrap_or((rest, ""));
+                std::fs::write(path, text).unwrap();
+            }
+            "exists" => assert!(std::path::Path::new(rest).exists(), "{line}"),
+            "gone" => assert!(!std::path::Path::new(rest).exists(), "{line}"),
+            // How many saves the Saves tab lists: `saves 13`. How many backups one has: `backups PPSA01234 2`.
+            "saves" => assert_eq!(app.saves.list.as_ref().and_then(|l| l.as_ref().ok()).map(Vec::len), Some(n[0] as usize), "{line}: {:?}", app.saves.list),
+            "backups" => {
+                let (title, _) = rest.split_once(' ').unwrap();
+                let have: usize = app.saves.backups.iter().filter(|(k, _)| k.1 == title).map(|(_, v)| v.len()).sum();
+                assert_eq!(have, n[0] as usize, "{line}: {:?}", app.saves.backups);
+            }
+            // The Cheats tab: `cheats 1` games listed, `found 3` search results, `cheat on Infinite fuel` in the open game.
+            "cheats" => assert_eq!(app.cheats.titles.as_ref().and_then(|l| l.as_ref().ok()).map(Vec::len), Some(n[0] as usize), "{line}: {:?}", app.cheats.titles),
+            "found" => {
+                let have = app.cheats.find.as_ref().and_then(|f| f.found.as_ref()).and_then(|r| r.as_ref().ok()).map(Vec::len);
+                assert_eq!(have, Some(n[0] as usize), "{line}: {:?}", app.cheats.find.as_ref().map(|f| &f.found));
+            }
+            // The Captures tab: `captures 23` shown in the grid, `thumbs 14` of them with a picture,
+            // `picture 1280 720` open over the whole screen.
+            "captures" => assert_eq!(app.shots.shown().len(), n[0] as usize, "{line}"),
+            "thumbs" => {
+                let have = app.shots.thumbs.values().filter(|t| matches!(t, Thumb::Have(_))).count();
+                assert_eq!(have, n[0] as usize, "{line}");
+            }
+            "picture" => {
+                let size = app.shots.view.as_ref().and_then(|v| v.pic.as_ref()).and_then(|p| p.as_ref().ok()).map(|b| (b.w, b.h));
+                assert_eq!(size, Some((n[0] as u32, n[1] as u32)), "{line}");
+            }
+            // Waits until the open clip is `opening`, `playing`, `paused`, `ended` or there is `none`.
+            "clip" => {
+                let end = Instant::now() + Duration::from_secs(25);
+                loop {
+                    step(&mut app, &mut cv, 0, None);
+                    let now = match app.shots.view.as_ref().and_then(|v| v.play.as_ref()) {
+                        None => "none",
+                        Some(p) if p.paused() => "paused",
+                        Some(p) => match p.state() {
+                            ps5nx_core::clipplay::State::Opening => "opening",
+                            ps5nx_core::clipplay::State::Playing => "playing",
+                            ps5nx_core::clipplay::State::Ended => "ended",
+                            ps5nx_core::clipplay::State::Failed(_) => "failed",
+                        },
+                    };
+                    if now == rest {
+                        break;
+                    }
+                    assert!(Instant::now() < end, "never came: {line}; it is {now}");
+                }
+            }
+            // What the decoders got of clips so far, at least: `clipseen 120 4 180` pictures, key pictures, sound packets.
+            "clipseen" => {
+                let seen = *bench.clip_seen.lock().unwrap();
+                eprintln!("clips so far: {seen:?}, cut {:?}, AAC {:?}", bench.clip_cut.lock().unwrap(), bench.clip_aac.lock().unwrap());
+                assert!(seen.0 >= n[0] as u64 && seen.1 >= n[1] as u64 && seen.2 >= n[2] as u64, "{line}: {seen:?}");
+            }
+            // Where the open clip is, in ms, at least and at most: `clipat 0 1500`.
+            "clipat" => {
+                let at = app.shots.view.as_ref().and_then(|v| v.play.as_ref()).map(|p| p.at().0 as f32);
+                assert!(at.is_some_and(|a| a >= n[0] && a <= n[1]), "{line}: {at:?}");
+            }
+            "cheat" => {
+                let (on, name) = rest.split_once(' ').unwrap();
+                let mods = app.cheats.open.as_ref().and_then(|g| g.mods.as_ref()).and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+                assert_eq!(mods.iter().find(|m| m.name == name).map(|m| m.on), Some(on == "on"), "{line}: {mods:?}");
+            }
             // A saved PS5 shows under this name, `saved Den`; or none does, `saved !Den`. `linked Den`: the connected one.
             "saved" => {
                 let (want, name) = rest.strip_prefix('!').map_or((true, rest), |n| (false, n));

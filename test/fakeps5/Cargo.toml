@@ -11,6 +11,7 @@ description = "A stand-in PS5 for tests: ps5upload's own console code (its C, bu
 [dependencies]
 ps5upload-ctest = { path = "../../../ps5upload/engine/crates/ps5upload-ctest" }
 ava1 = { path = "../../../ps5upload/third_party/ava1/crates/ava1" }
+serde_json = "1"
 
 [build-dependencies]
 cc = "1"

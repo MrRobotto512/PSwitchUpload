@@ -1,6 +1,6 @@
 [package]
 name = "ps5nx-core"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "PS5Upload for the Nintendo Switch: client, app logic and drawing"
@@ -31,8 +31,19 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 # The sign-in link as a picture to scan.
 qrcodegen = "1"
+# Screenshots and thumbnails the PS5 keeps as JPEG.
+zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "neon", "scaled"] }
+# Screenshots the PS5 keeps as JPEG XR with 8 bits a colour: Rust without `unsafe`, no dependencies.
+jpeg-xr = "=0.1.0"
 
-# The tailnet core (C) is built by build.rs.
+[features]
+default = ["jxrlib"]
+# HDR JPEG XR screenshots through Microsoft's jxrlib (third_party/jxrlib, C), built by build.rs.
+jxrlib = []
+# jxrlib for the 8-bit pictures too: several times faster, but a damaged file can crash it.
+jxrlib-8bit = ["jxrlib"]
+
+# The tailnet core and jxrlib (C) are built by build.rs.
 [build-dependencies]
 cc = "1"
 

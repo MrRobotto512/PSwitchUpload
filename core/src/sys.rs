@@ -144,6 +144,33 @@ mod imp {
 
 pub use imp::{bars, install_nsp, ip, is_nsp, link, log, new_file, replace_nro, space};
 
+/// `secs` moved by the time zone the Switch is set to: written out as a date and time, it reads
+/// as the Switch's own clock does. (libnx gives the C library the zone when the app starts.)
+pub fn local(secs: u64) -> u64 {
+    // The C library's `struct tm` begins with nine ints on both systems; room for what follows.
+    #[repr(C)]
+    struct Tm {
+        v: [i32; 9],
+        rest: [u64; 8],
+    }
+    extern "C" {
+        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let (t, mut tm) = (secs as i64, Tm { v: [0; 9], rest: [0; 8] });
+    if unsafe { localtime_r(&t, &mut tm) }.is_null() {
+        return secs;
+    }
+    let [s, mi, h, d, mo, y, ..] = tm.v.map(i64::from);
+    // Days from a date (Howard Hinnant's days_from_civil).
+    let (y, m) = (y + 1900 - i64::from(mo < 2), mo + 1);
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let there = days * 86_400 + h * 3600 + mi * 60 + s;
+    // A zone is hours from here, not years: anything else is an answer not to be believed.
+    if (there - t).abs() <= 15 * 3600 { there as u64 } else { secs }
+}
+
 /// Whether to log every step of the Remote Play handshake: always on the Switch, where the log
 /// is all there is to go by when it does not work.
 pub fn debug() -> bool {

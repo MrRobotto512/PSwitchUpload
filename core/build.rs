@@ -57,6 +57,48 @@ fn main() {
         println!("cargo:rerun-if-changed={}", tn.join(d).display());
     }
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var_os("CARGO_FEATURE_JXRLIB").is_some() {
+        jxr(&third.join("jxrlib"), &root.join("core/c/jxr_glue.c"));
+    }
+}
+
+/// JPEG XR: Microsoft's jxrlib as it is, and two plain functions over it (`src/pic.rs`).
+fn jxr(lib: &Path, glue: &Path) {
+    assert!(lib.join("jxrgluelib/JXRGlue.h").exists(), "missing {}", lib.display());
+    let mut b = cc::Build::new();
+    b.std("gnu11")
+        .warnings(false)
+        .opt_level(2)
+        .include(lib)
+        .include(lib.join("common/include"))
+        .include(lib.join("image/sys"))
+        .include(lib.join("jxrgluelib"))
+        // Its own switch for every compiler that is not Microsoft's.
+        .define("__ANSI__", None)
+        .define("DISABLE_PERF_MEASUREMENT", None)
+        // Its asserts are for its authors: a damaged picture must come back as an error.
+        .define("NDEBUG", None)
+        // Old C that current compilers refuse by default.
+        .flag_if_supported("-Wno-implicit-function-declaration")
+        .flag_if_supported("-Wno-incompatible-pointer-types")
+        .flag_if_supported("-Wno-int-conversion")
+        .flag_if_supported("-fno-strict-aliasing");
+    for f in [
+        "image/sys/adapthuff.c", "image/sys/image.c", "image/sys/strcodec.c", "image/sys/strPredQuant.c", "image/sys/strTransform.c",
+        "image/sys/perfTimerANSI.c",
+        "image/decode/decode.c", "image/decode/postprocess.c", "image/decode/segdec.c", "image/decode/strdec.c",
+        "image/decode/strInvTransform.c", "image/decode/strPredQuantDec.c", "image/decode/JXRTranscode.c",
+        // The glue library names the encoder; the linker drops what nothing calls.
+        "image/encode/encode.c", "image/encode/segenc.c", "image/encode/strenc.c", "image/encode/strFwdTransform.c",
+        "image/encode/strPredQuantEnc.c",
+        "jxrgluelib/JXRGlue.c", "jxrgluelib/JXRMeta.c", "jxrgluelib/JXRGluePFC.c", "jxrgluelib/JXRGlueJxr.c",
+    ] {
+        b.file(lib.join(f));
+    }
+    b.file(glue);
+    b.compile("jxr");
+    println!("cargo:rerun-if-changed={}", lib.display());
+    println!("cargo:rerun-if-changed={}", glue.display());
 }
 
 fn collect_c(dir: &Path, out: &mut Vec<PathBuf>) {

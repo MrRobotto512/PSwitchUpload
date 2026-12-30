@@ -12,6 +12,14 @@ pub const ROW_H: f32 = 46.0;
 /// Whole rows of a file list on the screen.
 pub const ROWS: usize = 11;
 const PANE_HEAD: f32 = 62.0;
+/// Rows of the Saves list, and of the lists of the Cheats tab under their heading.
+pub const SAVE_ROWS: usize = 9;
+pub const CHEAT_ROWS: usize = 7;
+const LIST_ROW: f32 = 62.0;
+
+mod tab_cheats;
+mod tab_saves;
+mod tab_shots;
 
 struct Theme {
     base: Rgb,
@@ -50,6 +58,21 @@ pub fn draw(app: &mut App, c: &mut Canvas) {
     if app.at_pad() {
         return at_pad(app, c, t);
     }
+    if app.linked.is_some() && app.tab == Tab::Captures && app.shots.view.is_some() {
+        let mut hits = Vec::new();
+        if app.clip_on_screen() {
+            tab_shots::player(app, c, t, &mut hits);
+        } else {
+            tab_shots::viewer(app, c, t, &mut hits);
+        }
+        toast(app, c, t);
+        if app.dialog.is_some() {
+            hits.clear();
+            dialog(app, c, t, &mut hits);
+        }
+        app.hits = hits;
+        return;
+    }
     c.clear(t.base);
     let mut hits = Vec::new();
     header(app, c, t, &mut hits);
@@ -61,6 +84,9 @@ pub fn draw(app: &mut App, c: &mut Canvas) {
             Tab::Play => play(app, c, t, &mut hits, &mut hints),
             Tab::Files => files(app, c, t, &mut hits, &mut hints),
             Tab::Transfers => transfers(app, c, t, &mut hits, &mut hints),
+            Tab::Saves => tab_saves::saves(app, c, t, &mut hits, &mut hints),
+            Tab::Cheats => tab_cheats::cheats(app, c, t, &mut hits, &mut hints),
+            Tab::Captures => tab_shots::shots(app, c, t, &mut hits, &mut hints),
             Tab::Console => console(app, c, t, &mut hits, &mut hints),
         }
     }
@@ -82,9 +108,12 @@ fn header(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
     c.icon(icons::LOGO, 256.0, 14.0, 6.0, 64.0, t.text);
     c.icon(icons::LOGO_CUT, 256.0, 14.0, 6.0, 64.0, t.base);
     let mid = HEAD / 2.0;
-    let end = c.label(74.0, mid, 26.0, t.text, "PS5Upload");
-    let Some(ps5) = &app.linked else { return };
-    let mut x = end + 36.0;
+    // Connected, the tabs need the room the name takes.
+    let Some(ps5) = &app.linked else {
+        c.label(74.0, mid, 26.0, t.text, "PS5Upload");
+        return;
+    };
+    let mut x = 92.0;
     x += button(c, t, x, mid, key::L) + 8.0;
     let running = app.transfers().iter().find(|x| x.active()).map(|x| x.bytes());
     for tab in TABS {
@@ -95,14 +124,17 @@ fn header(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
                 Some((n, all)) if all > 0 => format!("Transfers  {}%", n * 100 / all),
                 _ => "Transfers".into(),
             },
+            Tab::Saves => "Saves".into(),
+            Tab::Cheats => "Cheats".into(),
+            Tab::Captures => "Captures".into(),
             Tab::Console => "Console".into(),
         };
-        let w = c.fonts.width(&name, 21.0) + 36.0;
+        let w = c.fonts.width(&name, 21.0) + 30.0;
         let r = rect(x, mid - 21.0, w, 42.0);
         if tab == app.tab {
             c.round(r, 21.0, t.raised);
         }
-        c.label(x + 18.0, mid, 21.0, if tab == app.tab { t.text } else { t.muted }, &name);
+        c.label(x + 15.0, mid, 21.0, if tab == app.tab { t.text } else { t.muted }, &name);
         hits.push((r.grow(6.0), Hit::Tab(tab)));
         x += w + 4.0;
     }
@@ -167,6 +199,56 @@ fn spinner(c: &mut Canvas, x: f32, y: f32, col: Rgb, ms: u64) {
         let a = i as f32 * std::f32::consts::FRAC_PI_4;
         let age = (at + 8 - i) % 8;
         c.shade(rect(x + a.cos() * 12.0 - 3.0, y + a.sin() * 12.0 - 3.0, 6.0, 6.0), 3.0, col, 1.0 - age as f32 * 0.115);
+    }
+}
+
+/// A row of a list with two lines: a name over what it is, and two short notes at the right.
+struct Row {
+    icon: &'static str,
+    name: String,
+    about: String,
+    right: String,
+    under: String,
+    /// The icon and the note at the right in the colour of "on" and "done".
+    good: bool,
+    /// Something is being done with it.
+    spin: bool,
+}
+
+/// A card of `shown` rows from `top` down, with the cursor's row on the screen.
+#[allow(clippy::too_many_arguments)]
+fn list_rows(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, top: f32, rows: &[Row], cur: usize, shown: usize) {
+    let shown = shown.min(((H as f32 - FOOT - 12.0 - top - 8.0) / LIST_ROW) as usize).max(1);
+    let card = rect(28.0, top, W as f32 - 56.0, shown as f32 * LIST_ROW + 8.0);
+    c.round(card, 14.0, t.surface);
+    let cur = cur.min(rows.len().saturating_sub(1));
+    let first = cur.saturating_sub(shown - 1).min(rows.len().saturating_sub(shown));
+    for (n, r) in rows.iter().enumerate().skip(first).take(shown) {
+        let b = rect(card.x + 4.0, card.y + 4.0 + (n - first) as f32 * LIST_ROW, card.w - 14.0, LIST_ROW);
+        if n == cur && app.dialog.as_ref().is_none_or(|d| d.menu) {
+            focus(c, t, b.grow(-1.0), 10.0);
+        }
+        if r.spin {
+            spinner(c, b.x + 30.0, b.mid_y(), t.accent, app.ms);
+        } else {
+            c.icon(r.icon, 24.0, b.x + 18.0, b.mid_y() - 12.0, 24.0, if r.good { t.good } else { t.accent });
+        }
+        let two = !r.about.is_empty();
+        let (y1, y2) = if two || !r.under.is_empty() { (b.y + 21.0, b.y + 44.0) } else { (b.mid_y(), b.mid_y()) };
+        let rw = if r.right.is_empty() { 0.0 } else { c.label_right(b.right() - 20.0, y1, 19.0, if r.good { t.good } else { t.text }, &r.right) + 24.0 };
+        let uw = if r.under.is_empty() { 0.0 } else { c.label_right(b.right() - 20.0, y2, 17.0, t.muted, &r.under) + 24.0 };
+        let name = c.fonts.fit(&r.name, 21.0, b.w - 80.0 - rw);
+        c.label(b.x + 60.0, if two { y1 } else { b.mid_y() }, 21.0, t.text, &name);
+        if two {
+            let about = c.fonts.fit(&r.about, 17.0, b.w - 80.0 - uw);
+            c.label(b.x + 60.0, y2, 17.0, t.muted, &about);
+        }
+        hits.push((b, Hit::Item(n)));
+    }
+    if rows.len() > shown {
+        let h = (shown as f32 / rows.len() as f32 * (card.h - 16.0)).max(36.0);
+        let at = first as f32 / (rows.len() - shown) as f32 * (card.h - 16.0 - h);
+        c.round(rect(card.right() - 7.0, card.y + 8.0 + at, 3.0, h), 1.5, t.muted);
     }
 }
 

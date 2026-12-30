@@ -12,7 +12,7 @@ settle
 wait 200
 about !through Tailscale
 # Tailscale was never on at home: nothing is known about the PS5 there. Then the Switch leaves.
-press R 3
+press L
 press DOWN 2
 press A
 settle
@@ -37,7 +37,7 @@ settle
 about through Tailscale (direct
 shot 81-away
 # Its address can be typed too. (The Console tab's cursor is still on Disconnect.)
-press R 3
+press L
 press A
 settle
 press X

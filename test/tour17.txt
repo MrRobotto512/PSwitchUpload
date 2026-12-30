@@ -1,0 +1,151 @@
+# Saves and cheats (SIM_MORE=1 PS5NX_CHEAT_LISTS=1): a backup, a restore over a changed save, and
+# a game's cheats switched, found in a list and added.
+wait 100
+ps5
+press DOWN
+press A
+text 127.0.0.1
+until six-digit
+press A
+code /.x/state/code
+settle
+wait 200
+press R 3
+settle
+saves 13
+backups PPSA01234 0
+shot 90-saves
+# The newest save is the first: back it up.
+press X
+wait 300
+settle
+until backed up
+backups PPSA01234 1
+# The game saves again; then the backup is put back.
+put /.x/state/do write user/home/10000001/savedata_prospero/PPSA01234/sdimg_sce_sdmemory changed by the game
+press MINUS
+settle
+press A
+shot 91-save-menu
+press DOWN
+press A
+wait 100
+shot 92-restore-menu
+press A
+until Restore the save
+shot 93-restore-ask
+# A question that changes a save starts on Cancel.
+press UP
+press A
+wait 300
+shot 94-restoring
+settle
+until is restored
+shot 95-restored
+press A
+free
+backups PPSA01234 2
+shot 96-saves-after
+# The backup made before the restore can be deleted, and only it.
+press A
+press DOWN 2
+press A
+wait 100
+press A
+until Delete this backup
+press UP
+press A
+until is deleted
+backups PPSA01234 1
+# A PS4 game's save, further down.
+press DOWN
+press X
+wait 300
+settle
+until backed up
+backups CUSA00900 1
+press ZR
+shot 97-saves-end
+# Cheats.
+press R
+settle
+cheats 1
+shot 98-cheats
+press Y
+until engine is on
+press A
+settle
+shot 99-cheat-game
+press A
+settle
+cheat on Infinite fuel
+press DOWN 2
+press A
+until was not switched
+shot 100-cheat-refused
+press A
+free
+wait 150
+press DOWN
+press A
+until another version
+press A
+free
+wait 150
+cheat off A broken cheat
+# The game starts on the PS5: the tab says so by itself.
+put /.x/state/game PPSA01234
+wait 4600
+shot 101-cheat-running
+press B
+wait 100
+shot 102-cheats-running
+# Looking for another game's cheats in the lists.
+press X
+text harbor
+settle
+found 2
+shot 103-cheats-found
+press A
+settle
+until is on the PS5
+# The list names a second file that is not there.
+press DOWN
+press A
+settle
+until not in its list
+press A
+free
+wait 150
+press B
+settle
+cheats 2
+# A file that is no cheat file is not put on the PS5.
+press X
+text damaged
+settle
+found 1
+press A
+settle
+until is damaged
+press A
+free
+wait 150
+press B
+settle
+cheats 2
+shot 104-cheats-two
+# Removing a game's cheat files: the running one is first.
+press A
+settle
+press X
+wait 100
+shot 105-cheat-options
+press DOWN
+press A
+until Remove the cheat files
+press UP
+press A
+until are removed
+settle
+cheats 1

@@ -29,11 +29,11 @@ shot 26-hold
 tap 640 228
 settle
 until Copying
-tap 521 38
+tap 351 38
 wait 400
 shot 27-copying
 until on the SD card
-tap 414 38
+tap 249 38
 tap 200 207
 settle
 tap 966 690
@@ -66,7 +66,7 @@ press B
 settle
 drag 900 600 900 250
 shot 32-dragged
-press R
+press R 4
 press R
 wait 300
 shot 33-console

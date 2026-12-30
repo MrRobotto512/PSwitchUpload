@@ -2,7 +2,9 @@
 #include <libavutil/frame.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
+static uint32_t g_crop_r, g_crop_b; // what video.c cuts off a clip's pictures
 #include "constants.inc"
 static int bad;
 static void is(const Constants *k, float y, float u, float v, float r, float g, float b) {
@@ -22,6 +24,15 @@ int main(void) {
     f.color_range = AVCOL_RANGE_JPEG;
     constants(&k, &f, 1920, 1088, 1);
     is(&k, 0, 128, 128, 0, 0, 0); is(&k, 255, 128, 128, 1, 1, 1); is(&k, 54, 99, 255, 1, 0, 0);
+    // A clip of 1920 x 1088 whose file says the last 8 lines are not picture: 1080 are shown.
+    f.height = 1088;
+    g_crop_b = 8;
+    constants(&k, &f, 1920, 1088, 1);
+    if (fabsf(k.part[1] - 1080.f / 1088) > 1e-6f || fabsf(k.size[1] - 1080) > 1e-6f || fabsf(k.part[0] - 1) > 1e-6f) bad = 1, puts("the cut is wrong");
+    // A cut that would leave less than half is not believed.
+    g_crop_b = 900;
+    constants(&k, &f, 1920, 1088, 1);
+    if (fabsf(k.size[1] - 1088) > 1e-6f) bad = 1, puts("a cut too large was taken");
     puts(bad ? "colours: FAILED" : "colours: ok");
     return bad;
 }

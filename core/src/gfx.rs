@@ -33,6 +33,9 @@ impl Rect {
     pub fn bottom(&self) -> f32 {
         self.y + self.h
     }
+    pub fn mid_x(&self) -> f32 {
+        self.x + self.w / 2.0
+    }
     pub fn mid_y(&self) -> f32 {
         self.y + self.h / 2.0
     }
@@ -388,6 +391,22 @@ impl Canvas {
     pub fn label_mid(&mut self, x: f32, y: f32, size: f32, c: Rgb, s: &str) {
         let w = self.fonts.width(s, size);
         self.label(x - w / 2.0, y, size, c, s);
+    }
+
+    /// A picture of `w` x `h` pixels, three bytes each (R, G, B), with its top left corner at (x, y).
+    pub fn picture(&mut self, x: i32, y: i32, w: u32, h: u32, rgb: &[u8]) {
+        let (w, h) = (w as i32, h as i32);
+        if w <= 0 || h <= 0 || rgb.len() < w as usize * h as usize * 3 {
+            return;
+        }
+        for row in (self.clip.1 - y).max(0)..h.min(self.clip.3 - y) {
+            let from = &rgb[(row * w) as usize * 3..];
+            let to = &mut self.px[(y + row) as usize * W..];
+            for col in (self.clip.0 - x).max(0)..w.min(self.clip.2 - x) {
+                let p = &from[col as usize * 3..col as usize * 3 + 3];
+                to[(x + col) as usize] = 0xff00_0000 | u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0]);
+            }
+        }
     }
 
     /// An outline of `M`, `L`, `C` and `Z` in a square of `unit`, drawn `size` wide.

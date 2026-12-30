@@ -9,7 +9,7 @@ press A
 code /.x/state/code
 settle
 wait 200
-press R 3
+press L
 press DOWN 2
 press A
 settle

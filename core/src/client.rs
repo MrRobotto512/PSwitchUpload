@@ -238,6 +238,9 @@ pub enum Event {
     UpdateProgress(Option<u64>),
     /// `false`: stopped.
     Updated(Result<bool, String>),
+    Cheats(crate::cheats::Event),
+    Saves(crate::saves::Event),
+    Shots(crate::shots::Event),
 }
 
 /// Why a call to the console failed.
@@ -393,7 +396,7 @@ impl Alive {
 }
 
 pub struct Client {
-    rt: tokio::runtime::Runtime,
+    pub(crate) rt: tokio::runtime::Runtime,
     pub inner: Arc<Inner>,
 }
 
@@ -664,6 +667,92 @@ impl Inner {
         Ok(String::from_utf8_lossy(&t.body).into_owned())
     }
 
+    /// A question in JSON to one of the helper's text methods, and its answer. A refusal that
+    /// carries an answer of its own (`{"ok":false,..}`) comes as the `Fail`'s cause.
+    pub async fn ask(&self, method: u16, q: &serde_json::Value) -> Result<String, Fail> {
+        let body = if q.is_null() { Vec::new() } else { q.to_string().into_bytes() };
+        self.text(method, &mgmt(&body)).await
+    }
+
+    /// A list the PS5 gives in pages (`app.list`, `saves.list`, `shots.list`, `videos.list`):
+    /// every entry of the answer's one array, as ps5upload's own client joins them.
+    pub async fn paged(&self, method: u16, q: &serde_json::Value) -> Result<Vec<serde_json::Value>, Fail> {
+        let odd = || Fail::link("the PS5's list was not understood");
+        let mut all = Vec::new();
+        for _ in 0..4096 {
+            let mut q = if q.is_object() { q.clone() } else { serde_json::json!({}) };
+            q["offset"] = all.len().into();
+            let r = self.rpc(method, &mgmt(q.to_string().as_bytes())).await?;
+            let t = gen::MgmtText::decode(&r).map_err(Fail::link)?;
+            let page: serde_json::Value = serde_json::from_slice(&t.body).map_err(|_| odd())?;
+            let Some(serde_json::Value::Object(mut o)) = Some(page) else { return Err(odd()) };
+            let key = o.iter().find(|(_, v)| v.is_array()).map(|(k, _)| k.clone()).ok_or_else(odd)?;
+            let Some(serde_json::Value::Array(mut a)) = o.remove(&key) else { return Err(odd()) };
+            let n = a.len();
+            all.append(&mut a);
+            if t.more.unwrap_or(0) == 0 {
+                return Ok(all);
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        Err(odd())
+    }
+
+    /// Up to `len` bytes of a file on the PS5 from `at`, and whether that was its end.
+    pub async fn read(&self, path: &str, at: u64, len: u32) -> Result<(Vec<u8>, bool), Fail> {
+        let mut out: Vec<u8> = Vec::new();
+        loop {
+            let left = len as usize - out.len();
+            let q = gen::FsRead { path: path.into(), offset: at + out.len() as u64, len: (left as u32).min(gen::FS_READ_MAX), flags: 0 };
+            let r = gen::FsReadResult::decode(&self.rpc(gen::METHOD_FS_READ, &q.to_bytes().map_err(Fail::link)?).await?).map_err(Fail::link)?;
+            let got = r.data.len().min(left);
+            out.extend_from_slice(&r.data[..got]);
+            if r.eof != 0 || got == 0 || out.len() >= len as usize {
+                return Ok((out, r.eof != 0 || got == 0));
+            }
+        }
+    }
+
+    /// A whole file of at most `most` bytes.
+    pub async fn read_all(&self, path: &str, most: u64) -> Result<Vec<u8>, Fail> {
+        let mut out = Vec::new();
+        loop {
+            let (mut piece, end) = self.read(path, out.len() as u64, 1 << 20).await?;
+            out.append(&mut piece);
+            if end {
+                return Ok(out);
+            }
+            if out.len() as u64 > most {
+                return Err(Fail { status: gen::ERR_INTERNAL, cause: format!("{path} is larger than expected") });
+            }
+        }
+    }
+
+    /// Writes a small file on the PS5 whole: it is there complete or not at all (the helper
+    /// writes beside it and renames).
+    pub async fn write(&self, path: &str, data: &[u8]) -> Result<(), Fail> {
+        let chunk = gen::FSW_CHUNK_MAX as usize;
+        let total = data.len().div_ceil(chunk).max(1);
+        for i in 0..total {
+            let lo = i * chunk;
+            let mut flags = gen::FSW_OVERWRITE;
+            if total > 1 {
+                flags |= gen::FSW_AT_OFFSET | if i + 1 == total { gen::FSW_COMMIT } else { 0 };
+            }
+            let q = gen::FsWrite { path: path.into(), offset: lo as u64, flags, data: data[lo..(lo + chunk).min(data.len())].to_vec(), mode: None };
+            self.rpc(gen::METHOD_FS_WRITE, &q.to_bytes().map_err(Fail::link)?).await?;
+        }
+        Ok(())
+    }
+
+    /// Makes a folder; one that is there already is fine.
+    pub async fn mkdir(&self, path: &str) -> Result<(), Fail> {
+        let q = gen::FsMkdir { path: path.into(), mode: 0o777, parents: 1 }.to_bytes().map_err(Fail::link)?;
+        self.rpc(gen::METHOD_FS_MKDIR, &q).await.map(drop)
+    }
+
     pub async fn list(&self, path: &str) -> Result<Vec<Entry>, Fail> {
         let mut v = Vec::new();
         let mut offset = 0u32;
@@ -732,7 +821,7 @@ impl Inner {
     }
 
     /// Deletes a file or a folder on the PS5, which does it as a job of its own.
-    async fn delete(&self, path: &str) -> Result<(), Fail> {
+    pub(crate) async fn delete(&self, path: &str) -> Result<(), Fail> {
         self.op_cancel.store(false, Ordering::Relaxed);
         let job_id: [u8; 16] = ava1::keys::random_bytes().map_err(Fail::link)?;
         let args = serde_json::json!({ "path": path }).to_string().into_bytes();
@@ -878,7 +967,7 @@ impl Client {
         Ok((Client { rt, inner }, rx))
     }
 
-    fn go<F: std::future::Future<Output = ()> + Send + 'static>(&self, f: impl FnOnce(Arc<Inner>) -> F + Send + 'static) {
+    pub(crate) fn go<F: std::future::Future<Output = ()> + Send + 'static>(&self, f: impl FnOnce(Arc<Inner>) -> F + Send + 'static) {
         self.inner.later(move |i, rt| drop(rt.spawn(f(i.clone()))));
     }
 

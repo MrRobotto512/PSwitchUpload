@@ -11,6 +11,7 @@
 #include "ava1_server.h"
 #include "mgmt_fs.h"
 #include "mgmt_rpc.h"
+#include "path_policy.h"
 #include "vpad.h"
 #include "vpad_insert_abi.h"
 #include <errno.h>
@@ -236,7 +237,57 @@ static int run_vpad_status(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
     return vpad_answer(cx, out, vpad_status_json(vpad_now_ms(), out, sizeof out));
 }
 
+/* ---- saves, captures and cheats: answered in Rust (src/more.rs) ---- */
+int fake_more(unsigned method, const uint8_t *body, size_t n, char *out, size_t cap, int *more);
+static int more_run(unsigned method, const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) {
+    ava1_mgmt_text_t m;
+    char token[64];
+    char *out;
+    int more = -1, len, rc;
+    if (ava1_mgmt_text_decode(q, n, &m) != 0) return mgmt_reply_error(cx, AVA1_ERR_PROTOCOL, "bad_request");
+    out = malloc(AVA1_RPC_TEXT_MAX);
+    if (!out) return mgmt_reply_error(cx, AVA1_ERR_INTERNAL, "oom");
+    len = fake_more(method, m.body, m.body_len, out, AVA1_RPC_TEXT_MAX, &more);
+    if (len < 0) {
+        rc = mgmt_reply_error(cx, AVA1_ERR_INTERNAL, "internal");
+    } else if (mgmt_legacy_failure(out, (size_t)len, token, sizeof token)) {
+        /* As the helper's own table does (mgmt_call_text_keep): the body is the cause. */
+        rc = mgmt_status_for_token(token);
+        if ((size_t)len > cx->cap) rc = mgmt_reply_error(cx, rc, token);
+        else { memcpy(cx->out, out, (size_t)len); cx->out_len = (size_t)len; }
+    } else {
+        rc = mgmt_reply_text(cx, out, (size_t)len, more);
+    }
+    free(out);
+    return rc;
+}
+#define MORE(name, method) static int name(const uint8_t *q, uint32_t n, mgmt_ctx_t *cx) { return more_run(method, q, n, cx); }
+MORE(run_apps, AVA1_METHOD_APP_LIST)
+MORE(run_saves, AVA1_METHOD_SAVES_LIST)
+MORE(run_shots, AVA1_METHOD_SHOTS_LIST)
+MORE(run_videos, AVA1_METHOD_VIDEOS_LIST)
+MORE(run_users, AVA1_METHOD_USER_LIST)
+MORE(run_cheats_list, AVA1_METHOD_CHEATS_LIST)
+MORE(run_cheats_get, AVA1_METHOD_CHEATS_GET)
+MORE(run_cheats_toggle, AVA1_METHOD_CHEATS_TOGGLE)
+MORE(run_cheats_delete, AVA1_METHOD_CHEATS_DELETE)
+MORE(run_cheats_reload, AVA1_METHOD_CHEATS_RELOAD)
+MORE(run_cheats_status, AVA1_METHOD_CHEATS_STATUS)
+MORE(run_cheats_engine, AVA1_METHOD_CHEATS_ENGINE_SET)
+
 static const mgmt_entry_t k_table[] = {
+    {AVA1_METHOD_APP_LIST, 34, 35, 0, run_apps},
+    {AVA1_METHOD_SAVES_LIST, 34, 35, 0, run_saves},
+    {AVA1_METHOD_SHOTS_LIST, 34, 35, 0, run_shots},
+    {AVA1_METHOD_VIDEOS_LIST, 34, 35, 0, run_videos},
+    {AVA1_METHOD_USER_LIST, 34, 35, 0, run_users},
+    {AVA1_METHOD_CHEATS_LIST, 34, 35, 0, run_cheats_list},
+    {AVA1_METHOD_CHEATS_GET, 34, 35, 0, run_cheats_get},
+    {AVA1_METHOD_CHEATS_TOGGLE, 34, 35, 0, run_cheats_toggle},
+    {AVA1_METHOD_CHEATS_DELETE, 34, 35, 0, run_cheats_delete},
+    {AVA1_METHOD_CHEATS_RELOAD, 34, 35, 0, run_cheats_reload},
+    {AVA1_METHOD_CHEATS_STATUS, 34, 35, 0, run_cheats_status},
+    {AVA1_METHOD_CHEATS_ENGINE_SET, 34, 35, 0, run_cheats_engine},
     {AVA1_METHOD_VPAD_OPEN, 346, 347, 0, run_vpad_open},
     {AVA1_METHOD_VPAD_STATE, 348, 349, 0, run_vpad_state},
     {AVA1_METHOD_VPAD_STATES, 350, 351, 0, run_vpad_states},
@@ -265,6 +316,28 @@ static const mgmt_entry_t k_table[] = {
 };
 
 void ava1_test_app_install(void); /* the method table and the file jobs, hooked into the server */
+
+/* A stand-in whose root is "/" itself (test/gallery.sh, so that its paths read as a PS5's): the
+ * test rules of ps5upload take a root folder and refuse everything under "/". These are the real
+ * helper's writable roots instead. */
+static int slash_lexical(const char *p) {
+    static const char *const roots[] = {"/data", "/user", "/mnt"};
+    if (p[0] != '/' || strstr(p, "/../") || strstr(p, "/./")) return 0;
+    for (size_t i = 0; i < sizeof roots / sizeof *roots; i++) {
+        size_t n = strlen(roots[i]);
+        if (strncmp(p, roots[i], n) == 0 && (p[n] == '/' || p[n] == '\0')) return 1;
+    }
+    return 0;
+}
+static int slash_write(const char *p) { return path_resolve_allowed(p, slash_lexical); }
+static int slash_read(const char *p, int unsafe_read) { (void)unsafe_read; return path_resolve_allowed(p, slash_lexical); }
+void fake_root_is_slash(void) {
+    mgmt_fs_policy_t p;
+    memset(&p, 0, sizeof p);
+    p.write_allowed = slash_write;
+    p.read_allowed = slash_read;
+    mgmt_fs_set_policy(&p);
+}
 
 int fake_setup(const char *volumes, const char *code_path, unsigned pairing_s, const uint8_t *key, const uint8_t *token) {
     snprintf(g_volumes, sizeof g_volumes, "%s", volumes);

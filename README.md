@@ -34,6 +34,13 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 - **A second player**: the Switch joins a game on the PS5 as Player 2, with the PS5's picture or as a
   controller only, while someone else plays as Player 1 at the PS5
 - **A portal** that swirls while the PS5 connects, then opens onto the game
+- **Saves**: every save on the PS5 in one list. Back one up to the SD card, and put a backup back;
+  the save that is on the PS5 is backed up first, so a restore can be undone
+- **Cheats**: the cheat engine of the PS5's helper, from the Switch: which games have cheat files,
+  each cheat switched on or off while the game runs, and new cheat files fetched from the
+  community's lists without a computer
+- **Screenshots and clips**: what the PS5 captured, as thumbnails. Screenshots open over the whole
+  screen, clips play straight from the PS5, and either can be copied to the SD card
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
 - **Transfers**: copy whole folders, with pause and cancel
 - **Console**: free space on every drive, temperatures and fan speed
@@ -49,9 +56,16 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 | ![The actions for a folder: send to the PS5, rename, new folder, select all, refresh, delete](docs/screenshots/actions.png) | ![A folder being sent, with its progress](docs/screenshots/transfer.png) |
 | **Storage and temperatures** | **Finding your PS5** |
 | ![Free space on three drives, with temperatures and fan speed](docs/screenshots/console.png) | ![A PS5 found on the network, with its helper running](docs/screenshots/find.png) |
+| **Saves** | **Backing up and restoring** |
+| ![Six saves, each with its game, user, size and date](docs/screenshots/saves.png) | ![The choices for a save: back up to the SD card, restore a backup, delete a backup](docs/screenshots/save-options.png) |
+| **Cheats** | **Screenshots and clips** |
+| ![A running game's cheats, two of them switched on and applied](docs/screenshots/cheats.png) | ![Fifteen thumbnails of screenshots and clips, with the game and the date under each](docs/screenshots/captures.png) |
+| **A screenshot** | **A clip playing** |
+| ![A screenshot over the whole screen, with its game, date and size in a line at the bottom](docs/screenshots/screenshot.png) | ![A clip playing, with the time, a bar and the buttons at the bottom](docs/screenshots/clip.png) |
 
-<sub>Taken from the app running on a computer, with a stand-in PS5 and made-up files. The coloured
-background stands where the game would be. On a Switch the lettering looks slightly different.</sub>
+<sub>Taken from the app running on a computer, with a stand-in PS5 and made-up files, games and
+saves. The coloured background stands where the game or a clip's picture would be, and test
+patterns where screenshots would be. On a Switch the lettering looks slightly different.</sub>
 
 ## What has been tested
 
@@ -65,6 +79,10 @@ background stands where the game would be. On a Switch the lettering looks sligh
 | Repairs after lost data | **Not tried yet** | Tested against a stand-in PS5 that repairs as chiaki-ng's code expects of a real one |
 | A direct link through Tailscale from a network with other Tailscale devices | **Not tried yet** | Its code's tests pass; no such network to try on |
 | File transfers | **Not tried yet** | Tested |
+| Saves: backup and restore | **Not tried yet** | A save backed up, changed and restored on a stand-in PS5, then compared byte for byte |
+| Cheats | **Not tried yet** | Tested against a stand-in that answers as the helper's own code does; the real lists on GitHub were not asked by the tests |
+| Screenshots | **Not tried yet** | Both kinds of file decoded from a real PS5's screenshots and looked at |
+| Clips | **Not tried yet** | The reader's output decoded with FFmpeg from a real PS5's clips, picture for picture the same; the Switch's own decoding cannot be tried on a computer |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
 [open an issue](https://github.com/MrRobotto512/PSwitchUpload/issues) with your Switch firmware and
@@ -146,6 +164,64 @@ buttons, and the app then says so.
 
 Joining a Play Room that ps5upload hosts on a computer is not built yet.
 
+## Saves
+
+The **Saves** tab lists the save of every game and user on the PS5, newest first, with the game's
+name where the game is installed.
+
+- **X** backs up the save under the cursor: its folder is copied whole to
+  `/switch/ps5upload/saves` on the SD card. Each backup is kept under its date and time.
+- **A** opens the rest: **Restore a backup** and **Delete a backup**.
+- A restore first backs up the save that is on the PS5 now (marked "before a restore"), then
+  empties the save's folder and copies the backup into it. **Close the game on the PS5 first**: a
+  running game writes over what is put there. The app refuses when it can see the game running.
+- A backup goes back onto the PS5 and the user it was made from. The PS5 ties a save to both, so
+  it is not a way to move saves to another console or account; ps5upload on a computer can.
+
+A save can be large (some are over a gigabyte): the tab shows each one's size, and a backup is
+refused when the SD card has no room for it. The copy shows under **Transfers** as well, where it
+can be watched.
+
+## Cheats
+
+The **Cheats** tab is a remote control for the cheat engine in the PS5's helper, the same one
+ps5upload uses. The helper keeps the cheat files in `/data/ps5upload/cheats` on the PS5 and writes
+the switched-on cheats into the game while it runs.
+
+- The list shows the games that have cheat files. **A** opens one, **A** on a cheat switches it.
+  With the game running the change is made at once, and each cheat says what happened to it:
+  applied, waiting for the game, or refused.
+- **Y** turns the engine on and off. Off, switched-on cheats are kept but not applied when a game
+  starts.
+- **X** looks for cheat files by a game's name or ID in the community's lists on GitHub
+  ([etaHEN/PS5_Cheats](https://github.com/etaHEN/PS5_Cheats) and
+  [GoldHEN_Cheat_Repository](https://github.com/GoldHEN/GoldHEN_Cheat_Repository)), and **A** puts
+  one on the PS5. Nothing is fetched until you search. A cheat file is made for one version of a
+  game: the list shows which.
+- **X** on an open game removes its cheat files again.
+
+Cheats change a game's memory. A wrong one can crash the game or spoil a save: back the save up
+first (the tab before this one). Use cheats offline only; in online play they can get an account
+banned.
+
+## Screenshots and clips
+
+The **Captures** tab shows what the PS5 recorded, newest first, five to a row. **Y** shows only
+screenshots, only clips, or all.
+
+- **A** opens a screenshot over the whole screen. Left and right go to the one before and after,
+  **Y** hides the line of text. The PS5 saves screenshots as JPEG or as JPEG XR; both are shown,
+  and one taken in HDR is brought down to what the Switch's screen can show. A large JPEG XR
+  screenshot takes a few seconds to open.
+- **A** on a clip opens it, **A** again plays it from the PS5 without copying it first. While it
+  plays: **A** pauses, left and right skip ten seconds, **L** and **R** a minute, **B** stops.
+- **X** copies the file as it is to `/switch/ps5upload/captures` on the SD card.
+
+Clips the PS5 saved as MP4 play, and so do WebM clips with 8 bits a colour. **A WebM clip in HDR
+(10 bits) does not play**: the Switch's video decoder cannot read it, and the app says so. Copy it
+to the SD card instead, or set the PS5 to record MP4 (Settings, Captures and Broadcasts, Captures,
+Video Clip Format). Screenshots are shown at the Switch's 1280 x 720, also on a TV.
+
 ## Away from home
 
 Sony's own way to play from anywhere goes through PSN. This one goes through
@@ -203,14 +279,19 @@ log says so.
 | Away from home the PS5 is not found | It must be switched on, not in rest mode, with its helper running. At home, look at **Console**, **Tailscale**: both devices must say they are on your network |
 | Tailscale connects, but the PS5 is only reached "relayed" or not at all | The date and time of the Switch must be right: Tailscale's relay servers are checked against them |
 | Tailscale stays on "Connecting" | The network the Switch is on must let it reach the internet; some guest networks need a sign-in page first, which the Switch cannot show |
+| A clip says it does not play here | It is a WebM clip in HDR: see Screenshots and clips. Clips saved as MP4 always play |
+| A clip stutters or its sound drops out | Its file comes over Wi-Fi while it plays: through Tailscale, or on weak Wi-Fi, copy it to the SD card with **X** instead |
+| Saves, Cheats or Captures say the helper is too old | **Send the helper again** on the Console tab |
+| Looking for cheats says GitHub could not be reached | The Switch needs the internet for that one step; the date and time of the Switch must be right |
 | Remote Play drops now and then | The log says what both ends looked like: lines with `nothing from the console`, and the Wi-Fi signal of the Switch and of the PS5 |
 
 The log is `/switch/ps5upload/log.txt` on the SD card (`log-previous.txt` is the run before). It
 holds addresses and file names, but no keys, PINs or passcodes. The Remote Play keys are in
 `remoteplay.json` beside it: do not share that file.
 
-Not included: microphone, adaptive triggers, HDR, playing away from home, and the parts of ps5upload
-beyond files, transfers, storage and temperatures.
+Not included: microphone, adaptive triggers, HDR, and the parts of ps5upload beyond what this page
+lists: installing packages, automatic save backups, saves for another account or console, trophies,
+mods, and its other tools.
 
 ## Building
 
@@ -236,9 +317,11 @@ or commit it.
 
 The tests need ps5upload's source in a folder named `ps5upload` beside this one, and both folders
 mounted in the container. `test/build_fakeps5.sh` builds a stand-in PS5 from it; then `test/run.sh`
-runs the core's tests, `test/sim.sh` walks through the screens, `test/colours.sh` checks the
+runs the core's tests, `test/sim.sh` walks through the screens (a `.check` file beside a tour looks
+at what it left on both sides afterwards), `test/colours.sh` checks the
 picture's colours, `test/shader/run.sh` draws a test picture with the shaders' own text on the
 computer, `test/nsp.sh` checks the NSP packer. `test/gallery.sh` takes the screenshots on this page.
+The pictures and clips in `test/captures` are test patterns made with FFmpeg.
 
 ## Licence
 
@@ -252,6 +335,10 @@ some with small changes noted at the top: in `core/src`, `app_gen.rs`, `ddp.rs`,
 - [playactor](https://github.com/dhleong/playactor), ISC: Remote Play registration
 - ps5upload's tailnet core in `tailnet/` (GPL-3.0-or-later), which ports protocol code of [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause) and wireguard-go (MIT) to C: see [tailnet/NOTICE](tailnet/NOTICE). With it, in `third_party/`: [lwIP](https://savannah.nongnu.org/projects/lwip/) (BSD-3-Clause), [BearSSL](https://www.bearssl.org/) (MIT), [Monocypher](https://monocypher.org) (CC0-1.0 or BSD-2-Clause)
 - [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library) (MIT): the sign-in link as a picture
+- [jpeg-xr](https://github.com/jaxcksn/jpeg-xr) (MIT or Apache-2.0): the PS5's JPEG XR screenshots with 8 bits a colour
+- [jxrlib](https://github.com/4creators/jxrlib) (BSD-2-Clause, [LICENSES/jxrlib-BSD-2-Clause.txt](LICENSES/jxrlib-BSD-2-Clause.txt)), Microsoft's JPEG XR decoder, in `third_party/jxrlib`: only the JPEG XR screenshots in HDR, which the other does not read. It is not safe against a damaged file, so nothing else is given to it
+- [zune-jpeg](https://github.com/etemesi254/zune-image) (MIT, Apache-2.0 or Zlib): JPEG screenshots and thumbnails
+- The cheat lists the app can search, [etaHEN/PS5_Cheats](https://github.com/etaHEN/PS5_Cheats) and [GoldHEN_Cheat_Repository](https://github.com/GoldHEN/GoldHEN_Cheat_Repository), are their makers' own and are not part of this app: it only fetches from them what you ask for
 - AMD FidelityFX Super Resolution 1.0 (MIT, [LICENSES/FSR1-MIT.txt](LICENSES/FSR1-MIT.txt)): its edge-adaptive upsampling, rewritten in `shim/shaders/sharp.frag`
 - [akira](https://github.com/chiaki-ng/akira), AGPL-3.0: in that shader, reading four texels at a time and leaving flat ground to plain stretching. `core/src/rp_stream/refs.rs` is after chiaki-ng's `bitstream.c` and `videoreceiver.c`
 - FFmpeg with averne's nvtegra decoder (GPL), libopus (BSD), dav1d (BSD), zlib, deko3d (zlib), libnx (ISC), rustls (Apache-2.0, ISC or MIT), Mozilla's root certificates by way of webpki-roots (CDLA-Permissive-2.0)

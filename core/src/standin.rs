@@ -747,6 +747,13 @@ pub struct Bench {
     /// Takes this long for a picture.
     pub slow_ms: AtomicU32,
     pub blind: AtomicBool,
+    /// A clip's pictures are being decoded: VP9 or H.264, and their size.
+    pub clip: Mutex<Option<(bool, u32, u32)>>,
+    /// Of clips so far: pictures, key pictures among them, and packets of sound.
+    pub clip_seen: Mutex<(u64, u64, u64)>,
+    /// The last clip's AAC sound, as it was opened; and what was cut off its pictures.
+    pub clip_aac: Mutex<Option<(u32, u32, usize)>>,
+    pub clip_cut: Mutex<(u32, u32)>,
 }
 
 impl Bench {
@@ -757,7 +764,21 @@ impl Bench {
 
 impl Machine for Bench {
     fn video_open(&self, hevc: bool, w: u32, h: u32, compatible: bool) -> bool {
+        *self.clip.lock().unwrap() = None;
         self.opened.lock().unwrap().push((hevc, w, h, compatible));
+        true
+    }
+    fn clip_open(&self, vp9: bool, w: u32, h: u32) -> bool {
+        *self.clip.lock().unwrap() = Some((vp9, w, h));
+        true
+    }
+    fn clip_crop(&self, right: u32, bottom: u32) {
+        *self.clip_cut.lock().unwrap() = (right, bottom);
+    }
+    fn clip_sound(&self, rate: u32, channels: u32, config: &[u8]) -> bool {
+        *self.clip_aac.lock().unwrap() = Some((rate, channels, config.len()));
+        *self.started.lock().unwrap() = None;
+        self.sounds.lock().unwrap().clear();
         true
     }
     fn sharp(&self, level: u8) {
@@ -768,6 +789,17 @@ impl Machine for Bench {
             return Err(-1);
         }
         std::thread::sleep(Duration::from_millis(self.slow_ms.load(SeqCst).into()));
+        if let Some((vp9, ..)) = *self.clip.lock().unwrap() {
+            // A clip's pictures are real ones: all that is looked at here is how each begins.
+            let key = if vp9 { au.first().is_some_and(|b| b >> 6 == 2 && b & 0x04 == 0 && b & 0x08 == 0) } else { au.windows(5).take(64).any(|w| w[..4] == [0, 0, 0, 1] && w[4] & 31 == 7) };
+            let fits = if vp9 { au.first().is_some_and(|b| b >> 6 == 2) } else { au.starts_with(&[0, 0, 0, 1]) };
+            if !fits {
+                self.damaged.lock().unwrap().push(format!("a clip's picture begins with {:02x?}", &au[..au.len().min(6)]));
+            }
+            let mut seen = self.clip_seen.lock().unwrap();
+            (seen.0, seen.1) = (seen.0 + 1, seen.1 + u64::from(key));
+            return Ok(1);
+        }
         if self.pictures.lock().unwrap().is_empty() && !au.starts_with(HEADER) {
             self.damaged.lock().unwrap().push("the first picture came without the header".into());
         }
@@ -785,10 +817,20 @@ impl Machine for Bench {
     fn video_close(&self) {}
     fn audio_open(&self, rate: u32, channels: u32, frame: u32) -> bool {
         *self.audio.lock().unwrap() = Some((rate, channels, frame));
+        if self.clip.lock().unwrap().is_some() {
+            *self.started.lock().unwrap() = None;
+            self.sounds.lock().unwrap().clear();
+        }
         true
     }
     fn audio(&self, p: Option<&[u8]>) {
         self.started.lock().unwrap().get_or_insert_with(Instant::now);
+        if self.clip.lock().unwrap().is_some() {
+            // A clip's sound packets are 20 ms each, twice Remote Play's: counted as two.
+            self.clip_seen.lock().unwrap().2 += 1;
+            self.sounds.lock().unwrap().extend([None, None]);
+            return;
+        }
         self.sounds.lock().unwrap().push(p.map(|p| u16::from_be_bytes([p[0], p[1]])));
     }
     fn audio_queued(&self) -> u32 {
@@ -832,6 +874,44 @@ pub fn small_nsp(size: usize) -> Vec<u8> {
     out.extend(3u32.to_le_bytes());
     out.extend((names.len() as u64).to_le_bytes());
     [out, table, names, data].concat()
+}
+
+/// Serves two small cheat lists and their files from this computer, laid out as the community's
+/// are on GitHub, and answers with the address of their folder. The third list is missing.
+pub fn cheat_lists() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}/", l.local_addr().unwrap());
+    let file = |game: &str, id: &str, mods: &[&str]| {
+        let mods: Vec<String> = mods.iter().map(|m| format!(r#"{{"name":"{m}","type":"checkbox","memory":[{{"offset":"1A2B3C","on":"90","off":"74"}}]}}"#)).collect();
+        format!(r#"{{"name":"{game}","id":"{id}","version":"01.00","process":"eboot.bin","mods":[{}]}}"#, mods.join(","))
+    };
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut head = Vec::new();
+            let mut b = [0u8; 1024];
+            while !head.ends_with(b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(n) if n > 0 => head.extend(&b[..n]),
+                    _ => break,
+                }
+            }
+            let path = String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or("").to_string();
+            let body = match path.as_str() {
+                "/json.txt" => "# test list\nPPSA05678_01.02.json=Moon Garden\nPPSA01234_01.00.json=Star Courier\nCUSA00900_01.10.json=Harbor Lights\nCUSA00901_01.00.json=Damaged File\n../evil.json=Bad Name\n".to_string(),
+                "/shn.txt" => "CUSA00900_01.10.shn=Harbor Lights\n".to_string(),
+                "/json/PPSA05678_01.02.json" => file("Moon Garden", "PPSA05678", &["Endless water", "All seeds"]),
+                "/json/CUSA00900_01.10.json" => file("Harbor Lights", "CUSA00900", &["Full tank"]),
+                "/json/CUSA00901_01.00.json" => "<html>not a cheat file</html>".to_string(),
+                _ => {
+                    let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n");
+                    continue;
+                }
+            };
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    at
 }
 
 /// Serves one release with `file` in it from this computer, and answers with the address to ask.
