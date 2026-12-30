@@ -39,6 +39,8 @@ pub struct View {
     pub bare: bool,
     /// A clip that is playing.
     pub play: Option<Player>,
+    /// What its bar last showed.
+    pub bar: Option<(u64, u64, bool, Playing, usize)>,
 }
 
 #[derive(Default)]
@@ -117,9 +119,9 @@ impl App {
         if c.video {
             // A clip shows its thumbnail until it is played.
             self.client.picture_forget();
-            self.shots.view = Some(View { at, pic: Some(Err(String::new())), bare, play: None });
+            self.shots.view = Some(View { at, pic: Some(Err(String::new())), bare, play: None, bar: None });
         } else {
-            self.shots.view = Some(View { at, pic: None, bare, play: None });
+            self.shots.view = Some(View { at, pic: None, bare, play: None, bar: None });
             self.client.picture(c);
         }
     }
@@ -139,6 +141,19 @@ impl App {
     /// The clip's pictures are on the screen: the app draws over them, as over a game.
     pub fn clip_on_screen(&self) -> bool {
         self.linked.is_some() && self.tab == super::Tab::Captures && self.shots.view.as_ref().and_then(|v| v.play.as_ref()).is_some_and(|p| p.showing() && !matches!(p.state(), Playing::Failed(_)))
+    }
+
+    /// What a playing clip's bar shows is not what it showed last. Drawing it takes time that a
+    /// clip decoded on the processor needs: it is drawn again four times a second, not with
+    /// every picture, and not at all while it is hidden.
+    pub(super) fn clip_bar_moved(&mut self) -> bool {
+        let Some(v) = &mut self.shots.view else { return false };
+        let Some(p) = &v.play else { return false };
+        let (at, len) = p.at();
+        let now = (if v.bare { 0 } else { at / 250 + 1 }, len, p.paused(), p.state(), p.note().len());
+        let moved = v.bar.as_ref() != Some(&now);
+        v.bar = Some(now);
+        moved
     }
 
     /// A clip that could not be played says why, once, and is a still picture again.

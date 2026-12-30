@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_nvtegra.h>
+#include <libavutil/pixdesc.h>
 #include <deko3d.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +13,9 @@
 #include "ps5nx.h"
 
 enum { SLOTS = 2, MAPS = 32, FB_W = 1920, FB_H = 1080, CMD = 0x8000, MAX_W = 1920, MAX_H = 1088 };
-enum { TEX_LUMA, TEX_CHROMA, TEX_OVERLAY, TEX_PER_SLOT };
+enum { TEX_LUMA, TEX_CHROMA, TEX_OVERLAY, TEX_CHROMA2, TEX_PER_SLOT };
+// A picture decoded on the processor: 16 bits a value, brightness and two colour planes at half size.
+enum { DEEP_SIZE = MAX_W * MAX_H * 3, DEEP_SLOT = (DEEP_SIZE + 0xfff) & ~0xfff };
 
 #define LOG(...) do { char s_[400]; snprintf(s_, sizeof s_, __VA_ARGS__); ps5nx_log(s_); } while (0)
 #define UP(v, a) (((v) + (a) - 1) & ~((a) - 1))
@@ -31,6 +34,7 @@ static AVBufferRef *g_hw;
 static AVPacket *g_pkt;
 static AVFrame *g_out;
 static bool g_told;
+static bool g_pq;                   // the pictures are made for an HDR screen
 static uint32_t g_crop_r, g_crop_b; // columns and lines of each picture that are not shown (a clip's)
 
 static void av_line(void *p, int level, const char *fmt, va_list ap) {
@@ -49,6 +53,16 @@ static enum AVPixelFormat pick(AVCodecContext *c, const enum AVPixelFormat *f) {
     for (; *f != AV_PIX_FMT_NONE; f++)
         if (*f == AV_PIX_FMT_NVTEGRA) return *f;
     ps5nx_log("the video decoder cannot take this format");
+    return AV_PIX_FMT_NONE;
+}
+
+// Decoding on the processor: the format that is not a hardware decoder's.
+static enum AVPixelFormat pick_soft(AVCodecContext *c, const enum AVPixelFormat *f) {
+    (void)c;
+    for (; *f != AV_PIX_FMT_NONE; f++) {
+        const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(*f);
+        if (d && !(d->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *f;
+    }
     return AV_PIX_FMT_NONE;
 }
 
@@ -100,8 +114,41 @@ int ps5nx_video_open(int codec, uint32_t w, uint32_t h, int compatible) {
     __atomic_store_n(&g_copy, compatible != 0, __ATOMIC_RELAXED);
     ps5nx_video_crop(0, 0);
     g_told = false;
+    g_pq = false;
     LOG("decoder open: %s %ux%u%s", names[codec], w, h, compatible ? ", copying" : "");
     return 0;
+}
+
+// A clip in VP9 that the hardware decoder does not take (10 bits a colour): decoded on the
+// processor, with a thread for every core the app may use. FFmpeg's threads are free to run on
+// any of them (the C library sees to that). `pq`: the pictures are made for an HDR screen.
+int ps5nx_video_open_soft(uint32_t w, uint32_t h, int pq) {
+    av_log_set_callback(av_line);
+    const AVCodec *c = avcodec_find_decoder(AV_CODEC_ID_VP9);
+    if (!c || !(g_dec = avcodec_alloc_context3(c))) return -1;
+    u64 cores = 0;
+    if (R_FAILED(svcGetInfo(&cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) cores = 1;
+    int n = __builtin_popcountll(cores & 0xf);
+    g_dec->get_format = pick_soft;
+    g_dec->width = (int)w;
+    g_dec->height = (int)h;
+    g_dec->thread_count = n < 1 ? 1 : n;
+    g_dec->thread_type = FF_THREAD_FRAME;
+    g_dec->flags2 |= AV_CODEC_FLAG2_FAST;
+    int rc = avcodec_open2(g_dec, c, NULL);
+    g_pkt = av_packet_alloc();
+    g_out = av_frame_alloc();
+    if (rc < 0 || !g_pkt || !g_out) {
+        LOG("the VP9 decoder on the processor does not open: %d", rc);
+        ps5nx_video_close();
+        return rc < 0 ? rc : -1;
+    }
+    __atomic_store_n(&g_copy, false, __ATOMIC_RELAXED);
+    ps5nx_video_crop(0, 0);
+    g_told = false;
+    g_pq = pq != 0;
+    LOG("decoder open: VP9 on the processor, %ux%u, %d threads (cores %#x)%s", w, h, g_dec->thread_count, (unsigned)cores, pq ? ", HDR" : "");
+    return g_dec->thread_count;
 }
 
 void ps5nx_video_crop(uint32_t right, uint32_t bottom) {
@@ -126,6 +173,8 @@ static int hand_over(void) {
         av_frame_unref(g_out);
     } else {
         av_frame_move_ref(f, g_out);
+        // The file says so, not the pictures.
+        if (f->format == AV_PIX_FMT_YUV420P10LE && g_pq) f->color_trc = AVCOL_TRC_SMPTE2084;
     }
     if (!g_told) {
         g_told = true;
@@ -164,12 +213,14 @@ typedef struct { void *mem; DkMemBlock block; DkImage luma, chroma; } Map;
 static bool g_open;
 static DkDevice g_dev;
 static DkMemBlock g_fb_mem, g_code, g_cmd_mem, g_data, g_tex_mem;
-static DkImage g_fb[SLOTS], g_overlay, g_tex[SLOTS][2];
+static DkMemBlock g_deep_mem, g_stage;  // pictures decoded on the processor: their images, and where they are copied first
+static DkImage g_fb[SLOTS], g_overlay, g_tex[SLOTS][2], g_deep[SLOTS][3];
 static DkSwapchain g_chain;
 static DkQueue g_queue;
 static DkCmdBuf g_cmd;
-static DkShader g_vert, g_video, g_over, g_edges;
+static DkShader g_vert, g_video, g_over, g_edges, g_deep_sh;
 static bool g_has_edges;                // the shader that enlarges along edges is there
+static bool g_has_deep, g_deep_failed;  // the shader for pictures decoded on the processor; their memory could not be had
 static int g_said_edges = -1;           // what the log last said of it
 static uint32_t g_code_at;
 static DkFence g_fence[SLOTS];
@@ -250,12 +301,13 @@ static void close_all(void) {
     if (g_queue) dkQueueDestroy(g_queue);
     if (g_cmd) dkCmdBufDestroy(g_cmd);
     if (g_chain) dkSwapchainDestroy(g_chain);
-    DkMemBlock all[] = {g_fb_mem, g_code, g_cmd_mem, g_data, g_tex_mem};
+    DkMemBlock all[] = {g_fb_mem, g_code, g_cmd_mem, g_data, g_tex_mem, g_deep_mem, g_stage};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++)
         if (all[i]) dkMemBlockDestroy(all[i]);
     if (g_dev) dkDeviceDestroy(g_dev);
     g_queue = NULL; g_cmd = NULL; g_chain = NULL; g_dev = NULL;
-    g_fb_mem = g_code = g_cmd_mem = g_data = g_tex_mem = NULL;
+    g_fb_mem = g_code = g_cmd_mem = g_data = g_tex_mem = g_deep_mem = g_stage = NULL;
+    g_deep_failed = false;
     g_open = false;
 }
 
@@ -294,6 +346,8 @@ static bool open_all(void) {
     // Without it pictures are stretched, as they always were.
     g_has_edges = shader(&g_edges, "romfs:/sharp.dksh");
     g_said_edges = -1;
+    // Without it a clip in HDR shows no picture.
+    g_has_deep = shader(&g_deep_sh, "romfs:/deep.dksh");
     if (!(g_cmd_mem = block(SLOTS * CMD, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, NULL))) return false;
     if (!(g_data = block(D_SIZE, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, NULL))) return false;
     DkSampler s;
@@ -370,12 +424,39 @@ static void describe(int slot, int which, const DkImage *img) {
     dkImageDescriptorInitialize((DkImageDescriptor *)data_at(D_IMAGES) + slot * TEX_PER_SLOT + which, &v, false, false);
 }
 
-static void copy_to(uint32_t from, const DkImage *img, uint32_t w, uint32_t h) {
+static void copy_from(DkGpuAddr from, const DkImage *img, uint32_t w, uint32_t h) {
     DkImageView v;
     dkImageViewDefaults(&v, img);
-    DkCopyBuf src = {gpu_at(from), 0, 0};
+    DkCopyBuf src = {from, 0, 0};
     DkImageRect r = {0, 0, 0, w, h, 1};
     dkCmdBufCopyBufferToImage(g_cmd, &src, &v, &r, 0);
+}
+
+static void copy_to(uint32_t from, const DkImage *img, uint32_t w, uint32_t h) { copy_from(gpu_at(from), img, w, h); }
+
+// With g_gpu held: the images for pictures decoded on the processor, made when the first one comes.
+static bool deep_open(void) {
+    if (g_deep_mem && g_stage) return true;
+    if (g_deep_failed || !g_has_deep) return false;
+    DkImageLayout y, c;
+    uint32_t ys = UP(layout(&y, DkImageFormat_R16_Unorm, MAX_W, MAX_H, 0), 0x20000), cs = UP(layout(&c, DkImageFormat_R16_Unorm, MAX_W / 2, MAX_H / 2, 0), 0x20000);
+    g_deep_mem = block(SLOTS * (ys + 2 * cs), DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, NULL);
+    // Written by the processor at full speed, then handed to the graphics side.
+    g_stage = block(SLOTS * DEEP_SLOT, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached, NULL);
+    if (!g_deep_mem || !g_stage) {
+        if (g_deep_mem) dkMemBlockDestroy(g_deep_mem);
+        if (g_stage) dkMemBlockDestroy(g_stage);
+        g_deep_mem = g_stage = NULL;
+        g_deep_failed = true;
+        ps5nx_log("no memory for pictures decoded on the processor");
+        return false;
+    }
+    for (int i = 0; i < SLOTS; i++) {
+        dkImageInitialize(&g_deep[i][0], &y, g_deep_mem, i * (ys + 2 * cs));
+        dkImageInitialize(&g_deep[i][1], &c, g_deep_mem, i * (ys + 2 * cs) + ys);
+        dkImageInitialize(&g_deep[i][2], &c, g_deep_mem, i * (ys + 2 * cs) + ys + cs);
+    }
+    return true;
 }
 
 static void rows(uint8_t *to, const uint8_t *from, int stride, uint32_t w, uint32_t h) {
@@ -390,6 +471,12 @@ static void constants(Constants *k, const AVFrame *f, float stored_w, float stor
     if (f->colorspace == AVCOL_SPC_BT2020_NCL) kr = 0.2627f, kb = 0.0593f;
     bool full = f->color_range == AVCOL_RANGE_JPEG;
     float kg = 1 - kr - kb, ys = full ? 1 : 255.f / 219, cs = full ? 1 : 255.f / 224, y0 = full ? 0 : 16.f / 255, c0 = 128.f / 255;
+    if (f->format == AV_PIX_FMT_YUV420P10LE) {
+        // 10 bits in a texel of 16: what is read is 1023/65535 of the whole at most.
+        float top = 65535.f / 1023;
+        ys = (full ? 1 : 1023.f / 876) * top, cs = (full ? 1 : 1023.f / 896) * top, y0 = (full ? 0 : 64.f / 1023) / top, c0 = 512.f / 1023 / top;
+    }
+    bool pq = f->color_trc == AVCOL_TRC_SMPTE2084;
     float rv = 2 * (1 - kr) * cs, bu = 2 * (1 - kb) * cs, gu = -bu * kb / kg, gv = -rv * kr / kg;
     // What is shown of it: a clip's file may say that its last lines are not picture.
     uint32_t cr = __atomic_load_n(&g_crop_r, __ATOMIC_RELAXED), cb = __atomic_load_n(&g_crop_b, __ATOMIC_RELAXED);
@@ -400,7 +487,8 @@ static void constants(Constants *k, const AVFrame *f, float stored_w, float stor
         // Colour sits on every second column's own place, not between two.
         {0.5f / stored_w, 0, (w - 1) / stored_w, (h - 1) / stored_h},
         {w, h, 1 / stored_w, 1 / stored_h},
-        {sharp >= 3 ? 1.0f : sharp == 2 ? 0.5f : 0, 0, 0, 0},
+        // For an HDR screen: brought down to this one, 1000 nits becoming white.
+        {sharp >= 3 ? 1.0f : sharp == 2 ? 0.5f : 0, pq ? 1 : 0, 10, 0},
     };
 }
 
@@ -439,7 +527,7 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
 
     dkCmdBufClear(g_cmd);
     dkCmdBufAddMemory(g_cmd, g_cmd_mem, slot * CMD, CMD);
-    bool picture = false;
+    bool picture = false, deep = false;
     Constants k;
     int sharp = __atomic_load_n(&g_sharp, __ATOMIC_RELAXED);
     av_frame_free(&g_shown[slot]);
@@ -454,7 +542,26 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
         } else if (!__atomic_exchange_n(&g_copy, true, __ATOMIC_RELAXED)) {
             ps5nx_log("showing copies of the pictures instead");
         }
-    } else if (g_now && g_now->width <= MAX_W && g_now->height <= MAX_H) {
+    } else if (g_now && g_now->format == AV_PIX_FMT_YUV420P10LE) {
+        uint32_t pw = UP((uint32_t)g_now->width, 2), ph = UP((uint32_t)g_now->height, 2), at = slot * DEEP_SLOT;
+        if (pw <= MAX_W && ph <= MAX_H && deep_open()) {
+            uint8_t *to = (uint8_t *)dkMemBlockGetCpuAddr(g_stage) + at;
+            DkGpuAddr from = dkMemBlockGetGpuAddr(g_stage) + at;
+            uint32_t ys = pw * 2 * ph, cs = pw * (ph / 2);
+            rows(to, g_now->data[0], g_now->linesize[0], pw * 2, ph);
+            rows(to + ys, g_now->data[1], g_now->linesize[1], pw, ph / 2);
+            rows(to + ys + cs, g_now->data[2], g_now->linesize[2], pw, ph / 2);
+            dkMemBlockFlushCpuCache(g_stage, at, ys + 2 * cs);
+            copy_from(from, &g_deep[slot][0], pw, ph);
+            copy_from(from + ys, &g_deep[slot][1], pw / 2, ph / 2);
+            copy_from(from + ys + cs, &g_deep[slot][2], pw / 2, ph / 2);
+            describe(slot, TEX_LUMA, &g_deep[slot][0]);
+            describe(slot, TEX_CHROMA, &g_deep[slot][1]);
+            describe(slot, TEX_CHROMA2, &g_deep[slot][2]);
+            constants(&k, g_now, MAX_W, MAX_H, 0);
+            picture = deep = true;
+        }
+    } else if (g_now && g_now->format == AV_PIX_FMT_NV12 && g_now->width <= MAX_W && g_now->height <= MAX_H) {
         uint32_t pw = UP((uint32_t)g_now->width, 2), ph = UP((uint32_t)g_now->height, 2), at = D_PICTURE + slot * D_PICTURE_SIZE;
         rows(data_at(at), g_now->data[0], g_now->linesize[0], pw, ph);
         rows(data_at(at + pw * ph), g_now->data[1], g_now->linesize[1], pw, ph / 2);
@@ -503,18 +610,18 @@ void ps5nx_screen(const void *overlay, int changed, int docked) {
     dkCmdBufBindSamplerDescriptorSet(g_cmd, gpu_at(D_SAMPLERS), 1);
     if (picture) {
         // A picture with fewer lines than the screen: enlarged along its edges when asked.
-        bool edges = g_has_edges && sharp && (uint32_t)g_now->height < h;
+        bool edges = g_has_edges && sharp && !deep && (uint32_t)g_now->height < h;
         if (g_said_edges != (edges ? sharp : 0)) {
             g_said_edges = edges ? sharp : 0;
             LOG("picture %dx%d on %ux%u: %s%s", g_now->width, g_now->height, w, h, edges ? "enlarged along its edges" : (uint32_t)g_now->height < h ? "stretched" : "as it is",
                 !edges || sharp < 2 ? "" : sharp == 2 ? ", sharpened" : ", sharpened more");
         }
-        DkShader const *sh[] = {&g_vert, edges ? &g_edges : &g_video};
-        DkResHandle t[] = {dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_LUMA, 0), dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_CHROMA, 0)};
+        DkShader const *sh[] = {&g_vert, deep ? &g_deep_sh : edges ? &g_edges : &g_video};
+        DkResHandle t[] = {dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_LUMA, 0), dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_CHROMA, 0), dkMakeTextureHandle(slot * TEX_PER_SLOT + TEX_CHROMA2, 0)};
         dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
         dkCmdBufBindUniformBuffer(g_cmd, DkStage_Fragment, 0, gpu_at(D_CONST), UP(sizeof k, DK_UNIFORM_BUF_ALIGNMENT));
         dkCmdBufPushConstants(g_cmd, gpu_at(D_CONST), UP(sizeof k, DK_UNIFORM_BUF_ALIGNMENT), 0, sizeof k, &k);
-        dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, t, 2);
+        dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, t, deep ? 3 : 2);
         dkCmdBufDraw(g_cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
     }
     if (overlay) {

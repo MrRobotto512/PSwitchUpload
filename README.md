@@ -82,7 +82,8 @@ patterns where screenshots would be. On a Switch the lettering looks slightly di
 | Saves: backup and restore | **Not tried yet** | A save backed up, changed and restored on a stand-in PS5, then compared byte for byte |
 | Cheats | **Not tried yet** | Tested against a stand-in that answers as the helper's own code does; the real lists on GitHub were not asked by the tests |
 | Screenshots | **Not tried yet** | Both kinds of file decoded from a real PS5's screenshots and looked at |
-| Clips | **Not tried yet** | The reader's output decoded with FFmpeg from a real PS5's clips, picture for picture the same; the Switch's own decoding cannot be tried on a computer |
+| Clips | The list, and opening a clip from a real PS5: works. **Playing: not confirmed yet** | The reader's output decoded with FFmpeg from a real PS5's clips, picture for picture the same; the Switch's own decoding cannot be tried on a computer |
+| Clips in HDR | **Not tried yet**; whether a Switch decodes one fast enough is not known | The colours checked with a picture of a real PS5's HDR clip; what the app does when the decoder is too slow |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
 [open an issue](https://github.com/MrRobotto512/PSwitchUpload/issues) with your Switch firmware and
@@ -217,10 +218,17 @@ screenshots, only clips, or all.
   plays: **A** pauses, left and right skip ten seconds, **L** and **R** a minute, **B** stops.
 - **X** copies the file as it is to `/switch/ps5upload/captures` on the SD card.
 
-Clips the PS5 saved as MP4 play, and so do WebM clips with 8 bits a colour. **A WebM clip in HDR
-(10 bits) does not play**: the Switch's video decoder cannot read it, and the app says so. Copy it
-to the SD card instead, or set the PS5 to record MP4 (Settings, Captures and Broadcasts, Captures,
-Video Clip Format). Screenshots are shown at the Switch's 1280 x 720, also on a TV.
+Clips the PS5 saved as MP4 play, and so do WebM clips with 8 bits a colour: the Switch's video
+decoder reads those. **A WebM clip in HDR (10 bits a colour) is decoded on the Switch's
+processor instead**, because its video decoder cannot read one, and its colours are brought down
+to what the screen can show. That is heavy work: the Switch runs at its fastest while such a clip
+plays, and where it still cannot keep up, pictures are left out for a moment so that the sound
+stays in time. The app says so when that happens. For clips that always play smoothly, set the
+PS5 to record MP4 (Settings, Captures and Broadcasts, Captures, Video Clip Format).
+
+A copy on the SD card is the PS5's own file, a `.webm` or an `.mp4`. A computer or a phone plays
+either; VLC and web browsers open WebM. Screenshots are shown at the Switch's 1280 x 720, also on
+a TV.
 
 ## Away from home
 
@@ -279,7 +287,7 @@ log says so.
 | Away from home the PS5 is not found | It must be switched on, not in rest mode, with its helper running. At home, look at **Console**, **Tailscale**: both devices must say they are on your network |
 | Tailscale connects, but the PS5 is only reached "relayed" or not at all | The date and time of the Switch must be right: Tailscale's relay servers are checked against them |
 | Tailscale stays on "Connecting" | The network the Switch is on must let it reach the internet; some guest networks need a sign-in page first, which the Switch cannot show |
-| A clip says it does not play here | It is a WebM clip in HDR: see Screenshots and clips. Clips saved as MP4 always play |
+| A clip in HDR stutters, and the app says pictures are left out | The Switch decodes HDR clips on its processor and cannot always keep up: see Screenshots and clips. Clips saved as MP4 do not need that |
 | A clip stutters or its sound drops out | Its file comes over Wi-Fi while it plays: through Tailscale, or on weak Wi-Fi, copy it to the SD card with **X** instead |
 | Saves, Cheats or Captures say the helper is too old | **Send the helper again** on the Console tab |
 | Looking for cheats says GitHub could not be reached | The Switch needs the internet for that one step; the date and time of the Switch must be right |

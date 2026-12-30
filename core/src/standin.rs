@@ -754,6 +754,10 @@ pub struct Bench {
     /// The last clip's AAC sound, as it was opened; and what was cut off its pictures.
     pub clip_aac: Mutex<Option<(u32, u32, usize)>>,
     pub clip_cut: Mutex<(u32, u32)>,
+    /// The last clip that was decoded on the processor: its size, and whether it was in HDR.
+    pub clip_soft: Mutex<Option<(u32, u32, bool)>>,
+    /// There is no decoder on the processor.
+    pub no_soft: AtomicBool,
 }
 
 impl Bench {
@@ -771,6 +775,15 @@ impl Machine for Bench {
     fn clip_open(&self, vp9: bool, w: u32, h: u32) -> bool {
         *self.clip.lock().unwrap() = Some((vp9, w, h));
         true
+    }
+    fn clip_open_soft(&self, w: u32, h: u32, hdr: bool) -> Option<u32> {
+        if self.no_soft.load(SeqCst) {
+            return None;
+        }
+        *self.clip.lock().unwrap() = Some((true, w, h));
+        *self.clip_soft.lock().unwrap() = Some((w, h, hdr));
+        // As a Switch does it: three threads, two pictures held.
+        Some(2)
     }
     fn clip_crop(&self, right: u32, bottom: u32) {
         *self.clip_cut.lock().unwrap() = (right, bottom);
@@ -840,7 +853,13 @@ impl Machine for Bench {
             // The speakers ran dry: time stood still.
             *self.started.lock().unwrap() = Some(Instant::now() - Duration::from_millis(u64::from(given) * 10));
         }
-        given.saturating_sub(heard)
+        let left = given.saturating_sub(heard);
+        // In buffers, as the Switch counts them: a clip's hold 20 ms each.
+        if self.clip.lock().unwrap().is_some() {
+            left.div_ceil(2)
+        } else {
+            left
+        }
     }
     fn audio_close(&self) {}
     fn pad(&self) -> Pad {

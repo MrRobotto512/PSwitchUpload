@@ -63,6 +63,8 @@ pub const BUSY: u32 = 8;
 /// The game is on the screen; the app draws over it, and only when OVERLAY is set too.
 pub const PLAY: u32 = 16;
 pub const OVERLAY: u32 = 32;
+/// Pictures are being decoded on the processor: it should run as fast as it can.
+pub const HARD: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -560,6 +562,9 @@ impl App {
         if self.clip_on_screen() {
             // A clip's pictures are shown as a game's are, with the app's own drawing on top.
             out |= PLAY | OVERLAY | BUSY;
+            if crate::clipplay::hard() {
+                out |= HARD;
+            }
         } else if self.in_game() {
             out |= PLAY;
             let over = scene || self.dialog.is_some() || self.stats().is_some();
@@ -757,7 +762,7 @@ impl App {
         if self.linked.is_some() && self.tab == Tab::Captures {
             self.shots_tick();
             // A playing clip's bar moves on.
-            self.dirty |= self.clip_on_screen();
+            self.dirty |= self.clip_on_screen() && self.clip_bar_moved();
         }
 
     }

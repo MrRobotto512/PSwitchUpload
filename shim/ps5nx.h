@@ -14,7 +14,7 @@ enum {
     PS5NX_UP = 0x100, PS5NX_DOWN = 0x200, PS5NX_LEFT = 0x400, PS5NX_RIGHT = 0x800, PS5NX_PLUS = 0x1000, PS5NX_MINUS = 0x2000,
     PS5NX_LSTICK = 0x4000, PS5NX_RSTICK = 0x8000,
 };
-enum { PS5NX_DRAW = 1, PS5NX_QUIT = 2, PS5NX_KEYBOARD = 4, PS5NX_BUSY = 8, PS5NX_PLAY = 16, PS5NX_OVERLAY = 32 };
+enum { PS5NX_DRAW = 1, PS5NX_QUIT = 2, PS5NX_KEYBOARD = 4, PS5NX_BUSY = 8, PS5NX_PLAY = 16, PS5NX_OVERLAY = 32, PS5NX_HARD = 64 };
 enum { PS5NX_KB_TEXT = 0, PS5NX_KB_CODE = 1, PS5NX_KB_ADDRESS = 2 };
 
 typedef struct { const void *data; size_t len; } ps5nx_font_t;
@@ -49,6 +49,9 @@ uint32_t ps5nx_link(void);
 void ps5nx_log(const char *line);
 // `codec`: 0 H.264, 1 H.265, 2 VP9.
 int ps5nx_video_open(int codec, uint32_t w, uint32_t h, int compatible);
+// A clip in VP9 of 10 bits a colour, decoded on the processor: how many threads decode it, or
+// below 0. `pq`: its pictures are made for an HDR screen and are brought down to this one.
+int ps5nx_video_open_soft(uint32_t w, uint32_t h, int pq);
 // A picture smaller than the screen: 0 stretched, 1 enlarged along its edges, 2 sharpened too, 3 more.
 void ps5nx_video_sharp(int level);
 // Columns at the right and lines at the bottom of the next pictures that are not shown.

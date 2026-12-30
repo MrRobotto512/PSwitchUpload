@@ -66,12 +66,13 @@ static void keyboard(void) {
 }
 
 // While something is being copied: stay awake, go on behind the HOME Menu, and run faster. A game
-// needs its graphics speed instead, which that boost lowers, and the wireless to itself.
-static void power(bool busy, bool game) {
+// needs its graphics speed instead, which that boost lowers, and the wireless to itself. `hard`:
+// pictures are being decoded on the processor, which needs all the speed there is.
+static void power(bool busy, bool game, bool hard) {
     appletSetAutoSleepDisabled(busy);
     appletSetMediaPlaybackState(game);
     appletSetFocusHandlingMode(busy ? AppletFocusHandlingMode_NoSuspend : AppletFocusHandlingMode_SuspendHomeSleep);
-    appletSetCpuBoostMode(busy && !game ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
+    appletSetCpuBoostMode((busy && !game) || hard ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
     if (hosversionAtLeast(4, 0, 0)) appletSetWirelessPriorityMode(game ? AppletWirelessPriorityMode_OptimizedForWlan : AppletWirelessPriorityMode_Default);
 }
 
@@ -158,7 +159,7 @@ int main(int argc, char **argv) {
     PadState pad;
     PadRepeater rep;
     ColorSetId color = ColorSetId_Dark;
-    bool was_busy = false, was_game = false, game = false, redraw = true;
+    bool was_busy = false, was_game = false, was_hard = false, game = false, redraw = true;
     int rc;
 
     chdir("sdmc:/");
@@ -200,8 +201,8 @@ int main(int argc, char **argv) {
         bool docked = appletGetOperationMode() == AppletOperationMode_Console;
         u32 flags = ps5nx_update(ps5nx_buttons(padGetButtonsDown(&pad) | padRepeaterGetButtons(&rep), true), x, y, docked, now_ms());
         if (flags & PS5NX_QUIT) break;
-        bool is_busy = flags & PS5NX_BUSY, is_game = flags & PS5NX_PLAY;
-        if (is_busy != was_busy || is_game != was_game) power(was_busy = is_busy, was_game = is_game);
+        bool is_busy = flags & PS5NX_BUSY, is_game = flags & PS5NX_PLAY, is_hard = flags & PS5NX_HARD;
+        if (is_busy != was_busy || is_game != was_game || is_hard != was_hard) power(was_busy = is_busy, was_game = is_game, was_hard = is_hard);
         if (is_game != game) {
             // One screen for the menus, another for the game: never both.
             if (is_game) {
@@ -244,7 +245,7 @@ int main(int argc, char **argv) {
     }
 
     bool left = ps5nx_stop() != 0;
-    power(false, false);
+    power(false, false, false);
     if (game) {
         ps5nx_pad_motion(false);
         ps5nx_screen_close();

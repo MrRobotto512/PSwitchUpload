@@ -2,6 +2,8 @@
 # The Switch's picture shaders on the CPU: the GLSL text itself, compiled as C++, draws a test
 # picture at every size the PS5 sends. Fails when a shader reads outside the picture, gives a
 # value that is not a brightness, or the one that enlarges along edges is not the sharper one.
+# The one for pictures of 10 bits a colour is checked for its colours: greys stay grey, black,
+# white and HDR's brightness land where the sums say.
 # test/shader/run.sh [folder for the pictures]. Run inside the build container.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,10 +21,11 @@ prep() { # GLSL to what a C++ compiler takes
     -e 's/\b(size|part|cpart)\.(xy|zw)\b/\2(\1)/g' \
     -e 's/^void main\(\)/static void shader_main()/' "$1"
 }
-for s in video sharp; do
+for s in video sharp deep; do
   { echo "namespace $s {"; prep "$here/../../shim/shaders/$s.frag"; echo "}"; } > "$out/$s.inc"
 done
 sed 's/^namespace sharp {/namespace single {/' "$out/sharp.inc" > "$out/single.inc"
 
 g++ -std=c++17 -O2 -Wall -Wno-unused -I"$out" -o "$out/harness" "$here/harness.cpp"
+if [ "${1:-}" = deep ]; then exec "$out/harness" "$@"; fi
 "$out/harness" "$@"

@@ -257,6 +257,10 @@ fn main() {
                 eprintln!("clips so far: {seen:?}, cut {:?}, AAC {:?}", bench.clip_cut.lock().unwrap(), bench.clip_aac.lock().unwrap());
                 assert!(seen.0 >= n[0] as u64 && seen.1 >= n[1] as u64 && seen.2 >= n[2] as u64, "{line}: {seen:?}");
             }
+            // The last clip decoded on the processor: `clipsoft 640 368 1`, its size and whether it is in HDR.
+            "clipsoft" => {
+                assert_eq!(*bench.clip_soft.lock().unwrap(), Some((n[0] as u32, n[1] as u32, n[2] != 0.0)), "{line}");
+            }
             // Where the open clip is, in ms, at least and at most: `clipat 0 1500`.
             "clipat" => {
                 let at = app.shots.view.as_ref().and_then(|v| v.play.as_ref()).map(|p| p.at().0 as f32);
