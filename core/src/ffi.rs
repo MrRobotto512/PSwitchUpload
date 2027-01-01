@@ -174,7 +174,7 @@ pub unsafe extern "C" fn ps5nx_draw(to: *mut u8, stride: u32) {
 pub extern "C" fn ps5nx_keyboard(out: &mut KeyboardAsk) -> i32 {
     with(0, |a, _| match a.keyboard() {
         Some(k) => {
-            put(&mut out.title, &k.title);
+            put(&mut out.title, &crate::lang::tr(&k.title));
             put(&mut out.initial, &k.initial);
             (out.kind, out.max) = (k.kind, k.max);
             1

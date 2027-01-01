@@ -75,7 +75,7 @@ pub fn shots(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, 
         let y = r.bottom() + CAPTION / 2.0;
         let when = cap.when();
         let ww = c.label_right(r.right() - 2.0, y, 15.0, t.muted, when.get(5..).unwrap_or(&when));
-        let name = c.fonts.fit(s.game(cap), 17.0, tw - ww - 12.0);
+        let name = c.fonts.fit(&crate::lang::raw(s.game(cap)), 17.0, tw - ww - 12.0);
         c.label(r.x + 2.0, y, 17.0, t.text, &name);
         hits.push((rect(r.x, r.y, r.w, r.h + CAPTION), Hit::Item(n)));
     }

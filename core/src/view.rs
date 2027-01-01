@@ -3,6 +3,7 @@ use crate::app::{key, App, Hit, Tab, TABS};
 use crate::client::Entry;
 use crate::portal::{Portal, Scene};
 use crate::gfx::{icons, rect, Canvas, Rect, Rgb, H, W};
+use crate::lang::raw;
 use crate::sys::size_text;
 use crate::transfer::State;
 
@@ -140,7 +141,7 @@ fn header(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>) {
     }
     x += 4.0;
     x += button(c, t, x, mid, key::R);
-    let (dot, text) = if app.up { (t.good, ps5.shown().to_string()) } else { (t.warn, "Reconnecting".to_string()) };
+    let (dot, text) = if app.up { (t.good, raw(ps5.shown()).into_owned()) } else { (t.warn, "Reconnecting".to_string()) };
     let text = c.fonts.fit(&text, 20.0, W as f32 - x - 90.0);
     let w = c.label_right(W as f32 - 28.0, mid, 20.0, t.text, &text);
     c.round(rect(W as f32 - 28.0 - w - 22.0, mid - 5.0, 10.0, 10.0), 5.0, dot);
@@ -266,10 +267,10 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
     for p in &app.home {
         // Under a name of the person's own, the PS5's stays readable.
         let about = if p.label.is_empty() || p.name.is_empty() { p.host.clone() } else { format!("{}, {}", p.host, p.name) };
-        rows.push((icons::CONSOLE, p.shown().to_string(), about, true));
+        rows.push((icons::CONSOLE, raw(p.shown()).into_owned(), raw(&about).into_owned(), true));
     }
     for f in &found {
-        let name = if f.name.is_empty() { "PS5".to_string() } else { f.name.clone() };
+        let name = if f.name.is_empty() { "PS5".to_string() } else { raw(&f.name).into_owned() };
         let how = if f.helper { "helper running" } else { "found on the network" };
         rows.push((icons::CONSOLE, name, format!("{}, {how}", f.host), true));
     }
@@ -296,7 +297,7 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
         let mut aw = if about.is_empty() { 0.0 } else { c.label_right(r.right() - 26.0, r.mid_y(), 20.0, t.muted, about) + 24.0 };
         // Whether it is on, with a dot in the same colour, left of its address.
         if let Some((col, text)) = states.get(n).copied().flatten() {
-            let sw = c.label_right(r.right() - 26.0 - aw, r.mid_y(), 20.0, col, text);
+            let sw = c.label_right(r.right() - 26.0 - aw, r.mid_y(), 20.0, col, &crate::lang::ctx("PS5", text));
             c.round(rect(r.right() - 26.0 - aw - sw - 20.0, r.mid_y() - 5.0, 10.0, 10.0), 5.0, col);
             aw += sw + 20.0 + 24.0;
         }
@@ -309,6 +310,7 @@ fn home(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hints
             c.label(x, HEAD + 448.0 + i as f32 * 30.0, 20.0, t.muted, l);
         }
     }
+    hints.push((key::Y, "Language / Idioma"));
     if app.home_cur < saved {
         hints.push((key::X, "Options"));
     }
@@ -369,7 +371,7 @@ fn portal(app: &mut App, c: &mut Canvas) {
     };
     if left > 0.0 {
         let mix = |at: u32, dark: f32| ((dark + ((t.text >> at & 255) as f32 - dark) * left) as u32) << at;
-        let name = c.fonts.fit(app.playing_with(), 30.0, 900.0);
+        let name = c.fonts.fit(&raw(app.playing_with()), 30.0, 900.0);
         c.label_mid(W as f32 / 2.0, 526.0, 30.0, mix(16, 8.0) | mix(8, 13.0) | mix(0, 32.0), &name);
     }
     app.hits = hits;
@@ -495,11 +497,11 @@ fn pane(app: &App, side: usize, r: Rect, c: &mut Canvas, t: &Theme, hits: &mut V
     let name = if p.remote { "PS5" } else { "Switch" };
     c.label(x, y - 11.0, 20.0, if on { t.accent } else { t.text }, name);
     let path = match (p.remote, p.path.as_str()) {
-        (true, "") => "Drives",
-        (false, "/") => "SD card",
-        (_, s) => s,
+        (true, "") => "Drives".into(),
+        (false, "/") => "SD card".into(),
+        (_, s) => raw(s),
     };
-    let path = if p.marks.is_empty() { path.to_string() } else { format!("{} selected", p.marks.len()) };
+    let path = if p.marks.is_empty() { path.into_owned() } else { format!("{} selected", p.marks.len()) };
     let path = c.fonts.fit(&path, 17.0, r.w - 54.0 - fw);
     c.label(x, y + 13.0, 17.0, t.muted, &path);
     let list = rect(r.x + 6.0, r.y + PANE_HEAD, r.w - 12.0, ROWS as f32 * ROW_H);
@@ -558,7 +560,7 @@ fn file_row(app: &App, drives: bool, marked: bool, e: &Entry, r: Rect, c: &mut C
         size_text(e.size)
     };
     right -= c.label_right(right, y, 17.0, t.muted, &about) + 16.0;
-    let name = c.fonts.fit(&e.name, 20.0, right - x - 36.0);
+    let name = c.fonts.fit(&raw(&e.name), 20.0, right - x - 36.0);
     c.label(x + 36.0, y, 20.0, t.text, &name);
 }
 
@@ -605,7 +607,7 @@ fn transfers(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, 
         };
         let files = if job.dir && ft > 0 && state != State::Done { format!("{fd} of {ft} files, ") } else { String::new() };
         let sw = c.label_right(r.right() - 24.0, r.y + 32.0, 18.0, t.muted, &(files + &sizes));
-        let name = c.fonts.fit(&job.name, 22.0, r.w - 120.0 - sw);
+        let name = c.fonts.fit(&raw(&job.name), 22.0, r.w - 120.0 - sw);
         c.label(r.x + 64.0, r.y + 32.0, 22.0, t.text, &name);
         let part = if bytes == 0 { 0.0 } else { done as f32 / bytes as f32 };
         let col_bar = match state {
@@ -648,7 +650,7 @@ fn console(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hi
         let part = if v.total_bytes == 0 { 0.0 } else { used as f32 / v.total_bytes as f32 };
         c.icon(icons::DRIVE, 24.0, l.x + 24.0, y - 13.0, 26.0, t.accent);
         let w = c.label_right(l.right() - 24.0, y, 18.0, t.muted, &format!("{} free of {}", size_text(v.free_bytes), size_text(v.total_bytes)));
-        let name = c.fonts.fit(&v.path, 20.0, l.w - 120.0 - w);
+        let name = c.fonts.fit(&raw(&v.path), 20.0, l.w - 120.0 - w);
         c.label(l.x + 62.0, y, 20.0, t.text, &name);
         bar(c, t, rect(l.x + 62.0, y + 22.0, l.w - 86.0, 8.0), part, if part > 0.92 { t.bad } else { t.solid });
     }
@@ -678,7 +680,7 @@ fn console(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, hi
     }
     let host = app.linked.as_ref().map_or("", |c| &c.host);
     let mut y = r.bottom() + 32.0;
-    for line in [hw.model.as_str(), &app.about, &format!("Address {host}")] {
+    for line in [&*raw(&hw.model), &app.about, &format!("Address {host}")] {
         if !line.is_empty() {
             let line = c.fonts.fit(line, 18.0, r.w - 8.0);
             c.label(r.x + 4.0, y, 18.0, t.muted, &line);

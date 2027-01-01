@@ -1,0 +1,6 @@
+#!/bin/bash
+# After tour19: the language that was chosen last is the one kept.
+set -euo pipefail
+sd=$2
+[ "$(cat "$sd/switch/ps5upload/language")" = en ] || { echo "CHECK: the language was not kept"; exit 1; }
+echo "CHECK: the language is kept"

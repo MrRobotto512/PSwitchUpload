@@ -2,6 +2,8 @@
 //! are parsed glyph by glyph as they are needed.
 use std::collections::HashMap;
 
+use crate::lang::{tr, RAW};
+
 pub const W: usize = 1280;
 pub const H: usize = 720;
 
@@ -227,16 +229,28 @@ impl Fonts {
         Glyph { w: w as i32, h: h as i32, left: left as i32, top: top as i32, adv, cov: m.finish() }
     }
 
+    /// How wide `s` is in the chosen language.
     pub fn width(&mut self, s: &str, size: f32) -> f32 {
-        s.chars().map(|c| self.glyph(c, size).adv).sum()
+        self.wide(&tr(s), size)
     }
 
-    /// `s` cut to fit `max`, in the middle: the end of a file name says what it is.
+    /// How wide `s` is as it stands.
+    fn wide(&mut self, s: &str, size: f32) -> f32 {
+        s.chars().filter(|c| *c != RAW).map(|c| self.glyph(c, size).adv).sum()
+    }
+
+    /// `s` in the chosen language, cut to fit `max`, in the middle: the end of a file name says
+    /// what it is.
     pub fn fit(&mut self, s: &str, size: f32, max: f32) -> String {
-        if self.width(s, size) <= max {
+        let s = tr(s);
+        done(self.cut(s.trim_start_matches(RAW), size, max))
+    }
+
+    fn cut(&mut self, s: &str, size: f32, max: f32) -> String {
+        if self.wide(s, size) <= max {
             return s.to_string();
         }
-        let room = (max - self.width("…", size)).max(0.0);
+        let room = (max - self.wide("…", size)).max(0.0);
         let c: Vec<char> = s.chars().collect();
         let (mut a, mut b, mut w) = (0, c.len(), 0.0);
         while a < b {
@@ -252,23 +266,30 @@ impl Fonts {
         c[..a].iter().chain(&['…']).chain(&c[b..]).collect()
     }
 
+    /// `s` in the chosen language, in lines no wider than `max`.
     pub fn wrap(&mut self, s: &str, size: f32, max: f32) -> Vec<String> {
+        let s = tr(s);
         let mut out = Vec::new();
-        for para in s.split('\n') {
+        for para in s.trim_start_matches(RAW).split('\n') {
             let mut line = String::new();
             for word in para.split(' ') {
-                let word = &self.fit(word, size, max);
+                let word = &self.cut(word, size, max);
                 let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-                if self.width(&next, size) > max && !line.is_empty() {
-                    out.push(std::mem::replace(&mut line, word.to_string()));
+                if self.wide(&next, size) > max && !line.is_empty() {
+                    out.push(done(std::mem::replace(&mut line, word.to_string())));
                 } else {
                     line = next;
                 }
             }
-            out.push(line);
+            out.push(done(line));
         }
         out
     }
+}
+
+/// A text that is in the chosen language already: it is not put into it a second time.
+fn done(s: String) -> String {
+    if crate::lang::get() == crate::lang::Lang::English { s } else { format!("{RAW}{s}") }
 }
 
 pub struct Canvas {
@@ -365,7 +386,8 @@ impl Canvas {
     pub fn text(&mut self, x: f32, y: f32, size: f32, c: Rgb, s: &str) -> f32 {
         let mut pen = x;
         let clip = self.clip;
-        for ch in s.chars() {
+        let s = tr(s);
+        for ch in s.chars().filter(|c| *c != RAW) {
             let g = self.fonts.glyph(ch, size);
             let (gx, gy) = (pen.round() as i32 + g.left, y.round() as i32 - g.top);
             for row in (clip.1 - gy).max(0)..g.h.min(clip.3 - gy) {

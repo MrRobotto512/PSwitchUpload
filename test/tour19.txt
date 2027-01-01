@@ -1,0 +1,24 @@
+# The language: chosen on the first screen with Y, kept on the SD card, and changed back.
+wait 100
+lang english
+press Y
+wait 100
+shot 130-language
+press DOWN
+press A
+wait 100
+lang spanish
+exists /switch/ps5upload/language
+shot 131-first-screen-spanish
+# The menu opens with the language that is on.
+press Y
+wait 100
+shot 132-language-spanish
+press B
+wait 100
+lang spanish
+press Y
+press UP
+press A
+wait 100
+lang english

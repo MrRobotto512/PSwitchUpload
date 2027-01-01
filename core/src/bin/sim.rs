@@ -29,6 +29,11 @@ fn main() {
         ps5nx_core::cheats::test_lists(standin::cheat_lists());
     }
     let mut app = App::new(c, rx, std::env::var("LIGHT").is_ok(), bench.clone());
+    // PS5NX_LANG=es: the whole tour in Spanish, and what the table does not know is listed at the end.
+    if std::env::var("PS5NX_LANG").is_ok_and(|l| l == "es") {
+        ps5nx_core::lang::set(ps5nx_core::lang::Lang::Spanish);
+        ps5nx_core::lang::note_misses();
+    }
     let mut cv = Canvas::new(Fonts::new(fonts));
     let t0 = Instant::now();
     // The dialog on the screen, which must be the one the app has open.
@@ -224,6 +229,8 @@ fn main() {
             "captures" => assert_eq!(app.shots.shown().len(), n[0] as usize, "{line}"),
             // `hidden 1`: clips in HDR that the list leaves out.
             "hidden" => assert_eq!(app.shots.hidden, n[0] as usize, "{line}"),
+            // `lang spanish`: the language the app shows its text in.
+            "lang" => assert_eq!(format!("{:?}", ps5nx_core::lang::get()).to_lowercase(), rest, "{line}"),
             // `named CUSA00900 Harbor Lights`: the name the captures of that game are shown under.
             "named" => {
                 let (id, name) = rest.split_once(' ').unwrap();
@@ -348,6 +355,9 @@ fn main() {
         }
     }
     eprintln!("quit asked: {quit}");
+    for m in ps5nx_core::lang::misses() {
+        eprintln!("NOT IN SPANISH: {m}");
+    }
     assert!(bench.damaged.lock().unwrap().is_empty(), "{:?}", bench.damaged);
     let silent = app.client.inner.alive.worst_network.load(std::sync::atomic::Ordering::Relaxed);
     let net_limit = std::env::var("PS5NX_SLOW_NET").map_or(1000, |v| v.parse().unwrap());

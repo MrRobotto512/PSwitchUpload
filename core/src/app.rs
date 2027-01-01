@@ -135,6 +135,8 @@ pub enum Then {
     TurnOnPlay(String, bool),
     StopPlay,
     CheckUpdate,
+    /// The language the app's text is shown in from now on.
+    Lang(crate::lang::Lang),
     Update(Release),
     StopUpdate,
     /// This Switch's own Tailscale: what it is doing.
@@ -429,6 +431,7 @@ pub struct App {
 impl App {
     pub fn new(client: Client, rx: Receiver<Event>, light: bool, machine: Arc<dyn Machine>) -> Self {
         let saved_play = Saved::load(&client.inner.cfg.dir);
+        crate::lang::set(crate::lang::load(&client.inner.cfg.dir));
         let home = client.inner.consoles();
         client.list_local("/".into());
         App {
@@ -1465,6 +1468,13 @@ impl App {
                 self.client.stop_finding();
                 self.scan.busy = false;
             }
+            key::Y => {
+                use crate::lang::Lang;
+                self.menu("Language / Idioma", vec![choice(Lang::English.name(), Then::Lang(Lang::English)), choice(Lang::Spanish.name(), Then::Lang(Lang::Spanish))]);
+                if let Some(d) = &mut self.dialog {
+                    d.cur = usize::from(crate::lang::get() == Lang::Spanish);
+                }
+            }
             key::X => {
                 if let Some(c) = self.home.get(self.home_cur).cloned() {
                     let title = c.shown().to_string();
@@ -2158,6 +2168,10 @@ impl App {
                 self.home_cur = 0;
             }
             Then::Quit => self.quit = true,
+            Then::Lang(l) => {
+                crate::lang::set(l);
+                crate::lang::save(&self.client.inner.cfg.dir, l);
+            }
             Then::CheckUpdate => {
                 let stop = Arc::new(AtomicBool::new(false));
                 self.updating = Some(stop.clone());

@@ -43,13 +43,14 @@ pub fn saves(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>, 
         .iter()
         .map(|x| {
             let kept = s.of(x);
-            let about = [x.title_id.as_str(), if x.ps4 { "PS4 game" } else { "PS5 game" }, &x.who].iter().filter(|p| !p.is_empty() && **p != x.shown()).copied().collect::<Vec<_>>().join("  ·  ");
+            let who = crate::lang::raw(&x.who);
+            let about = [x.title_id.as_str(), if x.ps4 { "PS4 game" } else { "PS5 game" }, &*who].iter().filter(|p| !p.is_empty() && **p != x.shown()).copied().collect::<Vec<_>>().join("  ·  ");
             let backed = match kept.first() {
                 None => "No backup".to_string(),
                 Some(b) if kept.len() == 1 => format!("1 backup, {}", b.when()),
                 Some(b) => format!("{} backups, newest {}", kept.len(), b.when()),
             };
-            Row { icon: icons::FILE, name: x.shown().to_string(), about, right: format!("{}   {}", size_text(x.size), when(x.mtime)), under: backed, good: !kept.is_empty(), spin: false }
+            Row { icon: icons::FILE, name: crate::lang::raw(x.shown()).into_owned(), about, right: format!("{}   {}", size_text(x.size), when(x.mtime)), under: backed, good: !kept.is_empty(), spin: false }
         })
         .collect();
     let shown = if s.busy.is_some() { super::SAVE_ROWS - 1 } else { super::SAVE_ROWS };

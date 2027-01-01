@@ -53,7 +53,7 @@ pub fn cheats(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>,
                     .take(crate::cheats::FOUND_MAX)
                     .map(|x| Row {
                         icon: icons::DOWN,
-                        name: if x.game.is_empty() { x.file.clone() } else { x.game.clone() },
+                        name: crate::lang::raw(if x.game.is_empty() { &x.file } else { &x.game }).into_owned(),
                         about: format!("{}  ·  {}", x.file, x.list),
                         right: if x.version.is_empty() { String::new() } else { format!("for version {}", x.version) },
                         under: x.title_id.clone(),
@@ -86,8 +86,8 @@ pub fn cheats(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>,
                         let note = m.note();
                         Row {
                             icon: if m.on { icons::CHECK } else { icons::PLUS },
-                            name: m.name.clone(),
-                            about: if note.is_empty() { m.desc.clone() } else { note },
+                            name: crate::lang::raw(&m.name).into_owned(),
+                            about: if note.is_empty() { crate::lang::raw(&m.desc).into_owned() } else { note },
                             right: if m.on { "On".into() } else { "Off".into() },
                             under: String::new(),
                             good: m.on,
@@ -135,7 +135,7 @@ pub fn cheats(app: &App, c: &mut Canvas, t: &Theme, hits: &mut Vec<(Rect, Hit)>,
                 0 => "None on".to_string(),
                 n => format!("{n} on"),
             };
-            Row { icon: icons::PLAY, name: shown(x).to_string(), about: about.join("  ·  "), right: on, under: if x.running { "running".into() } else { String::new() }, good: x.enabled > 0, spin: false }
+            Row { icon: icons::PLAY, name: crate::lang::raw(shown(x)).into_owned(), about: about.join("  ·  "), right: on, under: if x.running { "running".into() } else { String::new() }, good: x.enabled > 0, spin: false }
         })
         .collect();
     list_rows(app, c, t, hits, top, &rows, s.cur, super::CHEAT_ROWS);

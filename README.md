@@ -44,6 +44,7 @@ A homebrew app for Atmosphère and jailbroken PS5s, based on [ps5upload](https:/
 - **Files**: browse the SD card and the PS5 side by side, then send, fetch, rename or delete
 - **Transfers**: copy whole folders, with pause and cancel
 - **Console**: free space on every drive, temperatures and fan speed
+- **English or Spanish** (*inglés o español*): **Y** on the first screen chooses the language
 
 ## Screenshots
 
@@ -82,6 +83,7 @@ patterns where screenshots would be. On a Switch the lettering looks slightly di
 | Saves: backup and restore | **Not tried yet** | A save backed up, changed and restored on a stand-in PS5, then compared byte for byte |
 | Cheats | **Not tried yet** | Tested against a stand-in that answers as the helper's own code does; the real lists on GitHub were not asked by the tests |
 | Screenshots | **Not tried yet** | Both kinds of file decoded from a real PS5's screenshots and looked at |
+| Spanish | **Not tried yet** | Every tour of the screens run in Spanish too, and checked for text left in English |
 | Clips | The list, and opening a clip from a real PS5: works. **Playing: not confirmed yet** | The reader's output decoded with FFmpeg from a real PS5's clips, picture for picture the same; the Switch's own decoding cannot be tried on a computer |
 
 Try transfers with a small file you have a copy of first. If something works or fails for you, please
@@ -128,6 +130,20 @@ Play**. A PS5 in rest mode is woken, if its Power Saving settings allow staying 
 internet and being turned on from the network.
 
 With more than one PS5, give each a name of your own: **X** on a saved PS5, then **Rename**.
+
+## Language
+
+The app speaks English and Spanish. Press **Y** on the first screen (*Language / Idioma*) and
+choose **English** or **Español**; the choice is kept on the SD card. Names that are not the
+app's own stay as they are: files, games, your PS5 and its users.
+
+*La app está en inglés y en español. Presiona **Y** en la primera pantalla (Language / Idioma) y
+elige **Español**.*
+
+A few technical details stay in English in either language: the statistics over the game, and the
+reason in brackets that some error messages end with. A text missing from the Spanish table shows
+in English. The table is [core/src/lang_es.txt](core/src/lang_es.txt): two lines for each text,
+English then Spanish. Corrections are welcome.
 
 ## Controls while playing
 
@@ -336,7 +352,8 @@ mounted in the container. `test/build_fakeps5.sh` builds a stand-in PS5 from it;
 runs the core's tests, `test/sim.sh` walks through the screens (a `.check` file beside a tour looks
 at what it left on both sides afterwards), `test/colours.sh` checks the
 picture's colours, `test/shader/run.sh` draws a test picture with the shaders' own text on the
-computer, `test/nsp.sh` checks the NSP packer. `test/gallery.sh` takes the screenshots on this page.
+computer, `test/nsp.sh` checks the NSP packer. With `PS5NX_LANG=es` a tour runs in Spanish and lists at its
+end every text the Spanish table does not know. `test/gallery.sh` takes the screenshots on this page.
 The pictures and clips in `test/captures` are test patterns made with FFmpeg.
 
 ## Licence

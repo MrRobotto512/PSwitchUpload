@@ -1,0 +1,2069 @@
+# The app's text in Spanish (see lang.rs). Pairs of two lines, English then Spanish, with an
+# empty line between pairs. `{}` in the English stands for anything; `{0}`, `{1}` in the
+# Spanish say where each goes, and `{0!}` that it is put into Spanish too.
+
+# ---- the same in both languages
+
+PS5Upload
+PS5Upload
+
+PS5
+PS5
+
+Switch
+Switch
+
+Tailscale
+Tailscale
+
+Remote Play
+Remote Play
+
+OK
+OK
+
+English
+English
+
+Español
+Español
+
+Language / Idioma
+Idioma / Language
+
+# ---- the tabs and the first screen
+
+Close
+Cerrar
+
+Play
+Jugar
+
+Files
+Archivos
+
+Transfers
+Transferencias
+
+Transfers  {}%
+Transferencias  {0}%
+
+Saves
+Partidas
+
+Cheats
+Trucos
+
+Captures
+Capturas
+
+Console
+Consola
+
+Reconnecting
+Reconectando
+
+{}, helper running
+{0}, ayudante activo
+
+{}, found on the network
+{0}, encontrada en la red
+
+Looking for PS5s
+Buscando consolas PS5
+
+Find a PS5 on the network
+Buscar una PS5 en la red
+
+B stops it
+B detiene la búsqueda
+
+Enter a PS5's address
+Escribir la dirección de una PS5
+
+Check for updates
+Buscar actualizaciones
+
+Version {}
+Versión {0}
+
+Tailscale: play away from home
+Tailscale: jugar fuera de casa
+
+Choose your PS5
+Elige tu PS5
+
+The PS5 must be jailbroken, switched on, and on the same network as this Switch.
+La PS5 debe tener jailbreak, estar encendida y en la misma red que esta Switch.
+
+Finding it works best with Remote Play turned on in the PS5's settings.
+Se encuentra mejor con Remote Play activado en la configuración de la PS5.
+
+Options
+Opciones
+
+Choose
+Elegir
+
+PS5|On
+Encendida
+
+On, through Tailscale
+Encendida, por Tailscale
+
+Rest mode
+Modo de reposo
+
+Off or in rest mode
+Apagada o en reposo
+
+No answer
+Sin respuesta
+
+On
+Activado
+
+Off
+Desactivado
+
+Connecting
+Conectando
+
+Waiting for you to sign in
+Esperando que inicies sesión
+
+Waiting for approval
+Esperando aprobación
+
+On, {}
+Activado, {0}
+
+No network
+Sin red
+
+Signed out
+Sesión cerrada
+
+# ---- files
+
+Select
+Marcar
+
+Actions
+Acciones
+
+Clear
+Quitar marcas
+
+Up
+Subir
+
+Open
+Abrir
+
+Back
+Atrás
+
+{} free
+{0} libres
+
+read only
+solo lectura
+
+Drives
+Unidades
+
+SD card
+Tarjeta SD
+
+{} selected
+{0} marcados
+
+Loading
+Cargando
+
+This folder is empty
+Esta carpeta está vacía
+
+{} free of {}
+{0} libres de {1}
+
+This folder
+Esta carpeta
+
+Copy to the Switch
+Copiar a la Switch
+
+Send to the PS5
+Enviar a la PS5
+
+Rename
+Cambiar nombre
+
+New folder
+Carpeta nueva
+
+Select all
+Marcar todo
+
+Refresh
+Actualizar
+
+Delete
+Eliminar
+
+Cancel
+Cancelar
+
+Counting the files
+Contando los archivos
+
+That did not work
+No funcionó
+
+Already on the PS5
+Ya está en la PS5
+
+Already on the SD card
+Ya está en la tarjeta SD
+
+Files with the same name are replaced. Other files in a folder that is there stay.
+Los archivos con el mismo nombre se reemplazan. Los demás archivos de una carpeta que ya existe se quedan.
+
+Replace
+Reemplazar
+
+Only what is missing
+Solo lo que falta
+
+{} is on the PS5.
+{0} está en la PS5.
+
+{} is on the SD card.
+{0} está en la tarjeta SD.
+
+Sending {}
+Enviando {0}
+
+Copying {}
+Copiando {0}
+
+Sending {} items
+Enviando {0} elementos
+
+Copying {} items
+Copiando {0} elementos
+
+Name of the new folder
+Nombre de la carpeta nueva
+
+New name
+Nombre nuevo
+
+Deleting
+Eliminando
+
+Stopping
+Deteniendo
+
+Making the folder
+Creando la carpeta
+
+Renaming
+Cambiando el nombre
+
+Where to?
+¿A dónde?
+
+First open the folder on the PS5 that it should go into, on the right.
+Primero abre, a la derecha, la carpeta de la PS5 donde debe ir.
+
+Read only
+Solo lectura
+
+That drive on the PS5 cannot be written to.
+En esa unidad de la PS5 no se puede escribir.
+
+The SD card cannot hold the name “{}”. Rename it first.
+La tarjeta SD no admite el nombre “{0}”. Cámbiale el nombre primero.
+
+That name does not fit
+Ese nombre no sirve
+
+Already on the list
+Ya está en la lista
+
+Something is being copied to that place already. See Transfers.
+Ya se está copiando algo a ese lugar. Mira en Transferencias.
+
+Delete {}?
+¿Eliminar {0}?
+
+Delete {} items?
+¿Eliminar {0} elementos?
+
+The folder and everything in it will be gone from the PS5 for good.
+La carpeta y todo su contenido se borrarán de la PS5 para siempre.
+
+The folder and everything in it will be gone from the SD card for good.
+La carpeta y todo su contenido se borrarán de la tarjeta SD para siempre.
+
+The file ({}) will be gone from the PS5 for good.
+El archivo ({0}) se borrará de la PS5 para siempre.
+
+The file ({}) will be gone from the SD card for good.
+El archivo ({0}) se borrará de la tarjeta SD para siempre.
+
+All of them, with everything inside, will be gone from the PS5 for good.
+Todos, con todo su contenido, se borrarán de la PS5 para siempre.
+
+All of them, with everything inside, will be gone from the SD card for good.
+Todos, con todo su contenido, se borrarán de la tarjeta SD para siempre.
+
+Warning: your Switch's games, saves or homebrew setup may need this. Without it the Switch may no longer start as it does now.
+Atención: los juegos, las partidas o el homebrew de tu Switch pueden necesitar esto. Sin ello, la Switch podría dejar de iniciar como ahora.
+
+That name does not work
+Ese nombre no funciona
+
+A name cannot hold / and, on the SD card, none of \ : * ? " < > | and no dot at the end.
+Un nombre no puede tener / y, en la tarjeta SD, ninguno de \ : * ? " < > | ni un punto al final.
+
+that name is already used here
+ese nombre ya se usa aquí
+
+# ---- transfers
+
+No transfers
+No hay transferencias
+
+In Files, choose something and press X to copy it to the other side.
+En Archivos, elige algo y presiona X para copiarlo al otro lado.
+
+Waiting
+En espera
+
+Reading the files
+Leyendo los archivos
+
+Finishing
+Terminando
+
+Sending
+Enviando
+
+Copying
+Copiando
+
+Waiting for the PS5
+Esperando a la PS5
+
+Paused
+En pausa
+
+Done
+Listo
+
+less than a minute left
+falta menos de un minuto
+
+{} min left
+faltan {0} min
+
+{} h {} min left
+faltan {0} h {1} min
+
+{}/s, {}
+{0}/s, {1!}
+
+{} of {}
+{0} de {1}
+
+{} of {} files, {} of {}
+{0} de {1} archivos, {2} de {3}
+
+to {}
+a {0}
+
+to SD card {}
+a la tarjeta SD {0}
+
+Clear finished
+Quitar terminadas
+
+Remove
+Quitar
+
+Resume
+Reanudar
+
+Pause
+Pausar
+
+1 unfinished transfer can go on: see Transfers.
+1 transferencia sin terminar puede continuar: mira en Transferencias.
+
+{} unfinished transfers can go on: see Transfers.
+{0} transferencias sin terminar pueden continuar: mira en Transferencias.
+
+This transfer is with the PS5 at {}.
+Esta transferencia es con la PS5 en {0}.
+
+Cancel {}?
+¿Cancelar {0}?
+
+What was copied so far on the PS5 is deleted.
+Lo que se copió hasta ahora en la PS5 se borra.
+
+What was copied so far on the SD card is deleted.
+Lo que se copió hasta ahora en la tarjeta SD se borra.
+
+Cancel the transfer
+Cancelar la transferencia
+
+Keep it
+Mantenerla
+
+Close PS5Upload?
+¿Cerrar PS5Upload?
+
+The transfer pauses. You can resume it next time.
+La transferencia se pausa. Puedes reanudarla la próxima vez.
+
+Stay
+Quedarme
+
+The saved transfer is damaged.
+La transferencia guardada está dañada.
+
+The PS5 has not answered for ten minutes. Resume when it is back.
+La PS5 no responde desde hace diez minutos. Reanuda cuando vuelva.
+
+Reading from the SD card failed: {}
+No se pudo leer de la tarjeta SD: {0}
+
+Writing to the SD card failed: {}
+No se pudo escribir en la tarjeta SD: {0}
+
+Not enough space on {}: {} more is needed and {} is free.
+No hay espacio suficiente en {0!}: faltan {1} y hay {2} libres.
+
+the PS5
+la PS5
+
+the SD card
+la tarjeta SD
+
+The SD card cannot hold a file named “{}”.
+La tarjeta SD no admite un archivo llamado “{0}”.
+
+# ---- the Console tab
+
+Storage
+Almacenamiento
+
+and {} more
+y {0} más
+
+Temperature and fan
+Temperatura y ventilador
+
+not available
+no disponible
+
+Processor
+Procesador
+
+Main chip
+Chip principal
+
+Fan
+Ventilador
+
+Processor use
+Uso del procesador
+
+Address {}
+Dirección {0}
+
+Helper {}, firmware {}
+Ayudante {0}, firmware {1}
+
+Helper {}
+Ayudante {0}
+
+Reached {}
+Conectada {0!}
+
+{}, reached {}
+{0!}, conectada {1!}
+
+Send the helper again
+Enviar el ayudante otra vez
+
+Disconnect
+Desconectar
+
+The running transfer pauses, and goes on by itself afterwards.
+La transferencia en curso se pausa y después sigue sola.
+
+This restarts the helper on the PS5. It takes about half a minute.
+Esto reinicia el ayudante en la PS5. Tarda medio minuto más o menos.
+
+Send the helper again?
+¿Enviar el ayudante otra vez?
+
+Send
+Enviar
+
+# ---- connecting and pairing
+
+Asking the PS5
+Consultando a la PS5
+
+Asking {}
+Consultando a {0}
+
+Pair with the PS5
+Vincular con la PS5
+
+Pair with {}
+Vincular con {0}
+
+The PS5 is showing a six-digit code. You have one minute to enter it. This is needed only once.
+La PS5 muestra un código de seis dígitos. Tienes un minuto para escribirlo. Solo hace falta una vez.
+
+Enter the code
+Escribir el código
+
+Is the PS5 yours?
+¿La PS5 es tuya?
+
+Is {} yours?
+¿{0} es tuya?
+
+This PS5 says it knows this Switch, but this app has never paired with it. Go on only if it is your PS5.
+Esta PS5 dice que conoce esta Switch, pero esta app nunca se vinculó con ella. Continúa solo si es tu PS5.
+
+It is mine
+Es mía
+
+Not paired
+No se vinculó
+
+Try again
+Reintentar
+
+The helper is not running
+El ayudante no está activo
+
+Nothing answered at {}. If the PS5 is on and jailbroken, with an ELF loader running, the helper can be sent now. It pairs with this Switch by itself.
+Nadie respondió en {0}. Si la PS5 está encendida y con jailbreak, con un cargador de ELF activo, el ayudante se puede enviar ahora. Se vincula con esta Switch por sí solo.
+
+Send the helper
+Enviar el ayudante
+
+The PS5 takes no new devices now
+La PS5 no acepta dispositivos nuevos ahora
+
+The helper is running, but its time for pairing is over. Sending the helper again pairs this Switch by itself. It stops what other devices are doing on the PS5.
+El ayudante está activo, pero se acabó su tiempo para vincular. Enviar el ayudante otra vez vincula esta Switch por sí solo. Detiene lo que otros dispositivos estén haciendo en la PS5.
+
+This is not the same PS5
+No es la misma PS5
+
+The device at {} is not the one you paired with. That is normal after the helper's data was deleted, or when your router gave the address to another PS5. Pair with it as a new one?
+El dispositivo en {0} no es el que vinculaste. Es normal si se borraron los datos del ayudante, o si tu router le dio la dirección a otra PS5. ¿Vincularlo como uno nuevo?
+
+Pair as new
+Vincular como nueva
+
+Could not connect
+No se pudo conectar
+
+Starting the helper on the PS5
+Iniciando el ayudante en la PS5
+
+The helper did not start
+El ayudante no se inició
+
+Looking for the PS5's program loader
+Buscando el cargador de programas de la PS5
+
+Enter the code on the PS5's screen
+Escribe el código de la pantalla de la PS5
+
+The PS5's address (Settings > Network)
+Dirección de la PS5 (Configuración > Red)
+
+Your name for this PS5
+Tu nombre para esta PS5
+
+The Switch is not connected to a network.
+La Switch no está conectada a ninguna red.
+
+No PS5 answered. Its address is under Settings > Network on the PS5.
+Ninguna PS5 respondió. Su dirección está en Configuración > Red en la PS5.
+
+Files, transfers and settings
+Archivos, transferencias y ajustes
+
+Connect
+Conectar
+
+Tailscale address
+Dirección de Tailscale
+
+Tailscale address: {}
+Dirección de Tailscale: {0}
+
+Forget this PS5
+Olvidar esta PS5
+
+Use the PS5's own name
+Usar el nombre propio de la PS5
+
+Join as Player 2
+Unirse como Jugador 2
+
+The code has six digits
+El código tiene seis dígitos
+
+Look at the PS5's screen for it.
+Míralo en la pantalla de la PS5.
+
+That is no address
+Eso no es una dirección
+
+“{}” does not look like 192.168.1.20. The PS5 shows its address under Settings > Network > View Connection Status.
+“{0}” no se parece a 192.168.1.20. La PS5 muestra su dirección en Configuración > Red > Ver estado de conexión.
+
+Type it again
+Escribirla de nuevo
+
+The code ran out. Connect again for a new one.
+El código caducó. Conéctate otra vez para recibir uno nuevo.
+
+That code is not right. The PS5 will show a new one.
+Ese código no es correcto. La PS5 mostrará uno nuevo.
+
+Pairing failed: {}
+No se pudo vincular: {0!}
+
+The connection to the PS5 dropped.
+Se cortó la conexión con la PS5.
+
+The connection to the PS5 dropped ({}).
+Se cortó la conexión con la PS5 ({0}).
+
+This Switch is not paired with the PS5.
+Esta Switch no está vinculada con la PS5.
+
+The PS5 does not allow that here.
+La PS5 no permite eso aquí.
+
+The PS5 does not allow that here ({}).
+La PS5 no permite eso aquí ({0}).
+
+There is not enough free space on the PS5.
+No hay suficiente espacio libre en la PS5.
+
+There is not enough free space on the PS5 ({}).
+No hay suficiente espacio libre en la PS5 ({0}).
+
+Something with that name is already there.
+Ya hay algo con ese nombre ahí.
+
+That would move it to another drive. Use a transfer instead.
+Eso lo movería a otra unidad. Usa una transferencia.
+
+The PS5 is busy. Try again in a moment.
+La PS5 está ocupada. Inténtalo de nuevo en un momento.
+
+The PS5 is busy ({}). Try again in a moment.
+La PS5 está ocupada ({0}). Inténtalo de nuevo en un momento.
+
+Cancelled.
+Cancelado.
+
+The PS5 could not read or write the drive.
+La PS5 no pudo leer o escribir en la unidad.
+
+The PS5 could not read or write the drive ({}).
+La PS5 no pudo leer o escribir en la unidad ({0}).
+
+The file arrived damaged and was not kept.
+El archivo llegó dañado y no se guardó.
+
+The file arrived damaged and was not kept ({}).
+El archivo llegó dañado y no se guardó ({0}).
+
+The helper on the PS5 is too old for this. Send the helper again.
+El ayudante de la PS5 es demasiado viejo para esto. Envía el ayudante otra vez.
+
+The PS5 reported a problem [{}].
+La PS5 informó de un problema [{0}].
+
+The PS5 reported a problem ({}) [{}].
+La PS5 informó de un problema ({0}) [{1}].
+
+The PS5's settings could not be read (error {}).
+No se pudo leer la configuración de la PS5 (error {0}).
+
+The SD card: {}
+La tarjeta SD: {0}
+
+{} is not an address like 192.168.1.20
+{0} no es una dirección como 192.168.1.20
+
+The PS5 is on, but its program loader is not running. Run your jailbreak on the PS5 (with an ELF loader on port 9021), then try again.
+La PS5 está encendida, pero su cargador de programas no está activo. Ejecuta tu jailbreak en la PS5 (con un cargador de ELF en el puerto 9021) e inténtalo de nuevo.
+
+No answer from {}. Check that the PS5 is on, on the same network, and that the address is right.
+Sin respuesta de {0}. Revisa que la PS5 esté encendida, en la misma red, y que la dirección sea correcta.
+
+Stopping the old helper
+Deteniendo el ayudante anterior
+
+The helper on the PS5 is in the middle of something. Try again when it is done.
+El ayudante de la PS5 está ocupado con algo. Inténtalo cuando termine.
+
+The helper file is missing from this app: {}
+Falta el archivo del ayudante en esta app: {0}
+
+Sending the helper, {}%
+Enviando el ayudante, {0}%
+
+Sending the helper stopped: {}
+El envío del ayudante se detuvo: {0}
+
+Waiting for the helper to start
+Esperando a que el ayudante se inicie
+
+The PS5 took the helper, but it did not start within a minute. Restart the PS5's jailbreak and try again.
+La PS5 recibió el ayudante, pero no se inició en un minuto. Reinicia el jailbreak de la PS5 e inténtalo de nuevo.
+
+# ---- Remote Play
+
+Remote Play ended
+Remote Play terminó
+
+Start Remote Play
+Iniciar Remote Play
+
+While playing, press − and + together for the menu
+Mientras juegas, presiona − y + a la vez para abrir el menú
+
+The first start pairs this Switch with the PS5
+El primer inicio vincula esta Switch con la PS5
+
+Start
+Iniciar
+
+Change
+Cambiar
+
+Handheld
+Portátil
+
+Docked
+En la base
+
+Away from home
+Fuera de casa
+
+Handheld (now)
+Portátil (ahora)
+
+Docked (now)
+En la base (ahora)
+
+The next four rows, whenever the PS5 is reached through Tailscale
+Las cuatro filas siguientes, cuando se llega a la PS5 por Tailscale
+
+The next four rows. In the dock the app changes over by itself
+Las cuatro filas siguientes. En la base, la app cambia sola
+
+Settings for
+Ajustes para
+
+Picture
+Imagen
+
+Larger is sharper and needs a better connection
+Más grande es más nítida y pide mejor conexión
+
+Frames per second
+Cuadros por segundo
+
+30 is easier on a weak connection
+30 va mejor con una conexión débil
+
+Quality
+Calidad
+
+Lower it when the picture stutters
+Bájala si la imagen se traba
+
+Video format
+Formato de video
+
+H.265 looks better at the same rate
+H.265 se ve mejor con la misma velocidad
+
+A, B, X and Y
+A, B, X e Y
+
+By place: B is Cross. By name: A is Cross
+Por lugar: B es Equis. Por nombre: A es Equis
+
+By name
+Por nombre
+
+By place
+Por lugar
+
+Vibration
+Vibración
+
+Motion
+Movimiento
+
+Aim by tilting, in games that can
+Apunta inclinando, en los juegos que lo permiten
+
+Statistics
+Estadísticas
+
+Speed and losses in a corner of the game
+Velocidad y pérdidas en una esquina del juego
+
+Compatible picture
+Imagen compatible
+
+For a black or broken picture; a little slower
+Para una imagen negra o rota; un poco más lenta
+
+Sharper picture
+Imagen más nítida
+
+A picture smaller than the screen is enlarged along its edges
+Una imagen más chica que la pantalla se amplía siguiendo sus bordes
+
+On, sharpened
+Activado, con nitidez
+
+On, sharpened more
+Activado, más nitidez
+
+Hide broken pictures
+Ocultar imágenes rotas
+
+After lost data the last whole picture stays for a moment
+Si se pierden datos, la última imagen entera se queda un momento
+
+The switch in the PS5's own settings. Turn it on from here
+El interruptor de la configuración de la PS5. Actívalo desde aquí
+
+Not for this user
+No para este usuario
+
+Pair again
+Vincular de nuevo
+
+When the PS5 refuses this Switch
+Cuando la PS5 rechaza esta Switch
+
+The settings for the dock are {}. Changing to them takes a short reconnect; the game on the PS5 goes on.
+Los ajustes para la base son {0!}. Cambiar a ellos pide una reconexión corta; el juego en la PS5 sigue.
+
+The settings for handheld are {}. Changing to them takes a short reconnect; the game on the PS5 goes on.
+Los ajustes para portátil son {0!}. Cambiar a ellos pide una reconexión corta; el juego en la PS5 sigue.
+
+{}p at {} Mbps
+{0}p a {1} Mbps
+
+The Switch is docked
+La Switch está en la base
+
+The Switch is out of the dock
+La Switch salió de la base
+
+Reconnect
+Reconectar
+
+Keep playing
+Seguir jugando
+
+Hide the statistics
+Ocultar las estadísticas
+
+Show the statistics
+Mostrar las estadísticas
+
+PS button
+Botón PS
+
+Hold the PS button
+Mantener el botón PS
+
+Create button
+Botón Crear
+
+Player {}
+Jugador {0}
+
+Back to the game
+Volver al juego
+
+Leave the game
+Salir del juego
+
+Reconnect with the changed settings
+Reconectar con los ajustes cambiados
+
+Reconnect with the docked settings
+Reconectar con los ajustes de la base
+
+Reconnect with the handheld settings
+Reconectar con los ajustes de portátil
+
+Play as Player 1 again
+Jugar como Jugador 1 otra vez
+
+Join as Player 2 again
+Unirse como Jugador 2 otra vez
+
+Play as Player 1
+Jugar como Jugador 1
+
+Stop Remote Play
+Detener Remote Play
+
+No picture
+Sin imagen
+
+The Switch could not open its screen for video. Close PS5Upload and start it again in title mode: hold R while opening a game.
+La Switch no pudo abrir su pantalla para video. Cierra PS5Upload e inícialo de nuevo en modo título: mantén R mientras abres un juego.
+
+Starting Remote Play
+Iniciando Remote Play
+
+That passcode was not right.
+Ese código de acceso no era correcto.
+
+The PS5's user has a passcode of four digits.
+El usuario de la PS5 tiene un código de acceso de cuatro dígitos.
+
+Passcode
+Código de acceso
+
+Enter the passcode
+Escribir el código de acceso
+
+The passcode of the PS5's user
+Código de acceso del usuario de la PS5
+
+The passcode has four digits
+El código de acceso tiene cuatro dígitos
+
+Remote Play did not start
+Remote Play no se inició
+
+Stopping Remote Play
+Deteniendo Remote Play
+
+Turning on Remote Play
+Activando Remote Play
+
+Not paired for Remote Play
+Sin vincular para Remote Play
+
+Connect to the PS5 first. Pairing goes through its helper.
+Conéctate primero a la PS5. La vinculación pasa por su ayudante.
+
+Pairing for Remote Play
+Vinculando para Remote Play
+
+This is needed only once.
+Solo hace falta una vez.
+
+Pairing
+Vinculando
+
+Allow the PS5's user?
+¿Dar permiso al usuario de la PS5?
+
+Remote Play itself is on. The PS5 also has a permission for each user, and it reports none for the one who is signed in. PS5Upload can give it.
+Remote Play está activado. La PS5 también tiene un permiso por usuario, y no informa ninguno para el que tiene la sesión iniciada. PS5Upload puede darlo.
+
+Allow
+Permitir
+
+Turn on Remote Play?
+¿Activar Remote Play?
+
+Remote Play is switched off in the PS5's settings. PS5Upload can switch it on there.
+Remote Play está desactivado en la configuración de la PS5. PS5Upload puede activarlo ahí.
+
+Turn it on
+Activarlo
+
+Could not ask the PS5
+No se pudo consultar a la PS5
+
+Remote Play is on
+Remote Play está activado
+
+The PS5 says it is on, also for its user. If the PS5 still refuses this Switch, choose Pair again.
+La PS5 dice que está activado, también para su usuario. Si la PS5 aún rechaza esta Switch, elige Vincular de nuevo.
+
+Remote Play is not on
+Remote Play no está activado
+
+Remote Play is on.
+Remote Play está activado.
+
+Remote Play did not pair
+Remote Play no se vinculó
+
+The PS5 left it off. Turn it on there: Settings, System, Remote Play.
+La PS5 lo dejó desactivado. Actívalo ahí: Configuración, Sistema, Remote Play (Juego remoto).
+
+The PS5 still reports no permission for its user. Look there under Settings, System, Remote Play. If Remote Play starts anyway, ignore this.
+La PS5 sigue sin informar permiso para su usuario. Míralo ahí en Configuración, Sistema, Remote Play (Juego remoto). Si Remote Play se inicia igual, ignora esto.
+
+A clip is still closing. Try again in a moment.
+Un clip todavía se está cerrando. Inténtalo de nuevo en un momento.
+
+The saved keys for this PS5 are damaged. Connect to it and choose “Pair again” under Play.
+Las claves guardadas de esta PS5 están dañadas. Conéctate a ella y elige “Vincular de nuevo” en Jugar.
+
+The Switch could not start another thread ({}).
+La Switch no pudo iniciar otro hilo ({0}).
+
+The PS5 is not ready for Remote Play yet
+La PS5 aún no está lista para Remote Play
+
+The PS5 is still finishing the last session
+La PS5 todavía está terminando la última sesión
+
+Remote Play on the PS5 is in use by another device, or by a session that is still finishing
+Otro dispositivo está usando Remote Play en la PS5, o una sesión que aún está terminando
+
+{}. Trying again in {} s.
+{0!}. Nuevo intento en {1} s.
+
+The PS5 does not answer on the network. Check that it is on or in rest mode, on the same network, and that Remote Play is on in its settings. In rest mode it answers only when staying connected to the internet and turning on from the network are allowed under Settings > System > Power Saving. If its address changed, choose “Find a PS5 on the network” once.
+La PS5 no responde en la red. Revisa que esté encendida o en modo de reposo, en la misma red, y que Remote Play esté activado en su configuración. En modo de reposo solo responde si en Configuración > Sistema > Ahorro de energía se permite seguir conectada a Internet y encenderse desde la red. Si cambió su dirección, elige una vez “Buscar una PS5 en la red”.
+
+Remote Play on the PS5 is in use by another device. End it there, or restart the PS5, then try again.
+Otro dispositivo está usando Remote Play en la PS5. Termínalo ahí, o reinicia la PS5, e inténtalo de nuevo.
+
+The PS5 needs its passcode to start Remote Play.
+La PS5 necesita su código de acceso para iniciar Remote Play.
+
+The passcode was wrong too often.
+El código de acceso fue incorrecto demasiadas veces.
+
+The PS5 refused this Switch. Connect to the PS5 and choose “Pair again” under Play.
+La PS5 rechazó esta Switch. Conéctate a la PS5 y elige “Vincular de nuevo” en Jugar.
+
+The PS5 ended Remote Play: it is going into rest mode, or someone took over at the console or on another device.
+La PS5 terminó Remote Play: está entrando en modo de reposo, o alguien tomó el control en la consola o en otro dispositivo.
+
+The PS5 ended Remote Play ({}).
+La PS5 terminó Remote Play ({0}).
+
+The PS5 ended Remote Play.
+La PS5 terminó Remote Play.
+
+Waking the PS5. This takes about 20 seconds.
+Despertando la PS5. Tarda unos 20 segundos.
+
+Opening the session
+Abriendo la sesión
+
+Starting the stream
+Iniciando la transmisión
+
+Waiting for the picture
+Esperando la imagen
+
+Looking for a direct link to the PS5
+Buscando un enlace directo con la PS5
+
+The Switch could not start its video decoder. Close other programs, or open PS5Upload in title mode (hold R while opening a game), then try again.
+La Switch no pudo iniciar su decodificador de video. Cierra otros programas, o abre PS5Upload en modo título (mantén R mientras abres un juego), e inténtalo de nuevo.
+
+The picture arrived, but the Switch could not decode it. Try the other video format, or “Compatible picture”, in the settings.
+La imagen llegó, pero la Switch no pudo decodificarla. Prueba el otro formato de video, o “Imagen compatible”, en los ajustes.
+
+Connecting to the PS5 again
+Conectando de nuevo con la PS5
+
+The Switch was asleep for {} s, which ended the session.
+La Switch estuvo suspendida {0} s, y eso terminó la sesión.
+
+The console closed the Remote Play control connection.
+La consola cerró la conexión de control de Remote Play.
+
+{} Mbps
+{0} Mbps
+
+# ---- a second player
+
+Joining as a second player
+Uniéndose como segundo jugador
+
+Player {}: connecting again
+Jugador {0}: conectando de nuevo
+
+on {}
+en {0}
+
+Your buttons go to the PS5. The game is on the TV.
+Tus botones van a la PS5. El juego está en la TV.
+
+Press − and + together for the menu and to leave
+Presiona − y + a la vez para abrir el menú y para salir
+
+Connect to this PS5 first
+Conéctate primero a esta PS5
+
+A second player goes through the PS5's helper, which does not know this Switch yet. Choose the PS5 on the first screen, then “Files, transfers and settings”.
+Un segundo jugador pasa por el ayudante de la PS5, que aún no conoce esta Switch. Elige la PS5 en la primera pantalla y luego “Archivos, transferencias y ajustes”.
+
+Could not join
+No se pudo unir
+
+The second player's place is gone
+El lugar del segundo jugador se perdió
+
+No place as a second player
+Sin lugar como segundo jugador
+
+Player {} lost the controller
+El Jugador {0} perdió el control
+
+Not now
+Ahora no
+
+Your buttons are a second controller on the PS5 now. Player 1 is whoever plays there. The PS5 asks who is using a new controller once its PS button is pressed: press it, then pick a user on the picture.
+Tus botones ahora son un segundo control en la PS5. El Jugador 1 es quien juega ahí. La PS5 pregunta quién usa un control nuevo cuando se presiona su botón PS: presiónalo y luego elige un usuario en la imagen.
+
+Your buttons are a second controller on the PS5 now. Player 1 is whoever plays there. The PS5 asks who is using a new controller once its PS button is pressed: press it, then pick a user on the TV. For this menu later, press − and + together.
+Tus botones ahora son un segundo control en la PS5. El Jugador 1 es quien juega ahí. La PS5 pregunta quién usa un control nuevo cuando se presiona su botón PS: presiónalo y luego elige un usuario en la TV. Para abrir este menú después, presiona − y + a la vez.
+
+You are Player {}
+Eres el Jugador {0}
+
+Press the PS button
+Presionar el botón PS
+
+Controller only: I look at the TV
+Solo control: miro la TV
+
+With the picture on this Switch
+Con la imagen en esta Switch
+
+Someone else plays as Player 1 with a controller at the PS5, and your buttons become a second controller there. The PS5's helper has to be running.
+Otra persona juega como Jugador 1 con un control en la PS5, y tus botones pasan a ser un segundo control ahí. El ayudante de la PS5 tiene que estar activo.
+
+The helper on the PS5 is too old for a second player. Send the helper again: on the first screen, press X on the PS5 and choose “Send the helper”.
+El ayudante de la PS5 es demasiado viejo para un segundo jugador. Envía el ayudante otra vez: en la primera pantalla, presiona X sobre la PS5 y elige “Enviar el ayudante”.
+
+The PS5's helper stopped answering ({}).
+El ayudante de la PS5 dejó de responder ({0}).
+
+Players 2, 3 and 4 are all taken on this PS5.
+Los jugadores 2, 3 y 4 ya están ocupados en esta PS5.
+
+This PS5's system software gives its helper no way to add a controller.
+El software del sistema de esta PS5 no le da al ayudante forma de agregar un control.
+
+Nobody is signed in on the PS5. Sign in a user there, then join again.
+Nadie tiene sesión iniciada en la PS5. Inicia sesión con un usuario ahí y únete otra vez.
+
+The helper on the PS5 is stopping. Send it again, then join again.
+El ayudante de la PS5 se está deteniendo. Envíalo otra vez y únete de nuevo.
+
+The PS5 refused to add a controller.
+La PS5 se negó a agregar un control.
+
+The PS5 refused to add a controller{}.
+La PS5 se negó a agregar un control{0}.
+
+The PS5's helper refused the controller ({}).
+El ayudante de la PS5 rechazó el control ({0}).
+
+The PS5 added the controller but takes no buttons from it. Its system software may not support a second player this way.
+La PS5 agregó el control pero no recibe sus botones. Puede que su software del sistema no admita así un segundo jugador.
+
+The PS5 added the controller but takes no buttons from it{}. Its system software may not support a second player this way.
+La PS5 agregó el control pero no recibe sus botones{0}. Puede que su software del sistema no admita así un segundo jugador.
+
+The PS5's helper does not know this Switch yet. Connect to it once: choose the PS5 on the first screen, then “Files, transfers and settings”.
+El ayudante de la PS5 aún no conoce esta Switch. Conéctate una vez: elige la PS5 en la primera pantalla y luego “Archivos, transferencias y ajustes”.
+
+Another console answers at this PS5's address. Connect to it again from the first screen.
+Otra consola responde en la dirección de esta PS5. Conéctate de nuevo desde la primera pantalla.
+
+The helper on the PS5 does not answer ({}). A second player needs it: on the first screen, press X on the PS5 and choose “Send the helper”.
+El ayudante de la PS5 no responde ({0}). Un segundo jugador lo necesita: en la primera pantalla, presiona X sobre la PS5 y elige “Enviar el ayudante”.
+
+The way to the PS5's helper dropped and did not come back.
+La conexión con el ayudante de la PS5 se cortó y no volvió.
+
+Asking the PS5's helper
+Consultando al ayudante de la PS5
+
+The PS5 keeps taking the controller away.
+La PS5 sigue quitando el control.
+
+# ---- updates
+
+Looking for a new version
+Buscando una versión nueva
+
+Could not look for a new version
+No se pudo buscar una versión nueva
+
+You have {}. The download is {}. Your PS5s, pairing and settings stay.
+Tienes la {0}. La descarga es de {1}. Tus PS5, la vinculación y los ajustes se conservan.
+
+Version {} is available
+La versión {0} está disponible
+
+Update now
+Actualizar ahora
+
+You have the newest version
+Tienes la versión más reciente
+
+Version {}.
+Versión {0}.
+
+Install it again
+Instalarla de nuevo
+
+Version {} is newer than the released one
+La versión {0} es más nueva que la publicada
+
+The newest release on GitHub is {}.
+La versión más reciente en GitHub es la {0}.
+
+Go back to {}
+Volver a la {0}
+
+A transfer is running
+Hay una transferencia en curso
+
+Wait until it is done, or pause it. Then update.
+Espera a que termine, o ponla en pausa. Después actualiza.
+
+Getting version {}
+Descargando la versión {0}
+
+Installing. Leave the Switch on.
+Instalando. Deja la Switch encendida.
+
+Close PS5Upload now, then open it again.
+Cierra PS5Upload ahora y ábrelo de nuevo.
+
+Close PS5Upload
+Cerrar PS5Upload
+
+PS5Upload starts again to use it.
+PS5Upload se inicia de nuevo para usarla.
+
+Start again
+Iniciar de nuevo
+
+Version {} is installed
+La versión {0} está instalada
+
+The update did not work
+La actualización no funcionó
+
+PS5Upload does not know where its own file is. Copy the new version to the SD card yourself.
+PS5Upload no sabe dónde está su propio archivo. Copia tú la versión nueva a la tarjeta SD.
+
+GitHub answered with an address that is not its own ({}).
+GitHub respondió con una dirección que no es suya ({0}).
+
+GitHub could not be reached. Check the Switch's internet connection.
+No se pudo conectar con GitHub. Revisa la conexión a Internet de la Switch.
+
+The secure connection to GitHub was refused because of the date. Check the date and time in the Switch's settings.
+La conexión segura con GitHub se rechazó por la fecha. Revisa la fecha y la hora en la configuración de la Switch.
+
+The connection to GitHub is not secure: something else answered in its place. Nothing was changed.
+La conexión con GitHub no es segura: otra cosa respondió en su lugar. No se cambió nada.
+
+There is no release on GitHub.
+No hay ninguna versión publicada en GitHub.
+
+GitHub's answer was not understood.
+No se entendió la respuesta de GitHub.
+
+GitHub is taking no more questions from this network for now. Try again in an hour.
+GitHub no acepta más consultas desde esta red por ahora. Inténtalo de nuevo en una hora.
+
+GitHub answered with error {}. Try again later.
+GitHub respondió con el error {0}. Inténtalo más tarde.
+
+The connection to GitHub was lost. Try again.
+Se perdió la conexión con GitHub. Inténtalo de nuevo.
+
+The newest release has no file for this app.
+La versión más reciente no tiene archivo para esta app.
+
+The SD card could not be written: {}.
+No se pudo escribir en la tarjeta SD: {0}.
+
+The download is not the file GitHub names. Nothing was changed.
+La descarga no es el archivo que GitHub indica. No se cambió nada.
+
+The download was damaged on the way. Nothing was changed; try again.
+La descarga se dañó en el camino. No se cambió nada; inténtalo de nuevo.
+
+The new version's file is damaged ({}). Nothing was changed.
+El archivo de la versión nueva está dañado ({0}). No se cambió nada.
+
+The new version's file is damaged. Nothing was changed.
+El archivo de la versión nueva está dañado. No se cambió nada.
+
+# ---- Tailscale
+
+Turn on
+Activar
+
+Sign in to Tailscale
+Iniciar sesión en Tailscale
+
+Play your PS5 from anywhere through your own Tailscale network, with no ports opened on your router. This Switch joins it as a device of its own. The PS5 joins it too: connect to it at home and choose Tailscale in its Console tab.
+Juega con tu PS5 desde cualquier lugar por tu propia red de Tailscale, sin abrir puertos en tu router. Esta Switch se une como un dispositivo propio. La PS5 también se une: conéctate a ella en casa y elige Tailscale en su pestaña Consola.
+
+Turn off
+Desactivar
+
+Connecting to Tailscale.
+Conectando con Tailscale.
+
+Cancel the sign-in
+Cancelar el inicio de sesión
+
+Scan this with your phone, or open {} on any device, and sign in to your Tailscale account. Nothing is typed on the Switch, and this screen goes on by itself.
+Escanea esto con tu teléfono, o abre {0} en cualquier dispositivo, e inicia sesión en tu cuenta de Tailscale. No se escribe nada en la Switch, y esta pantalla continúa sola.
+
+Signed in. Your Tailscale network has its owner approve new devices: approve this Switch on Tailscale's admin page, under Machines.
+Sesión iniciada. En tu red de Tailscale el dueño aprueba los dispositivos nuevos: aprueba esta Switch en la página de administración de Tailscale, en Machines.
+
+Look for my PS5s
+Buscar mis PS5
+
+Sign out
+Cerrar sesión
+
+This Switch is on your Tailscale network as {}, at {}.
+Esta Switch está en tu red de Tailscale como {0}, en {1}.
+
+This Switch is on your Tailscale network.
+Esta Switch está en tu red de Tailscale.
+
+No saved PS5 is known on Tailscale yet. At home, connect to your PS5 and choose Tailscale in its Console tab; away from home, choose “Look for my PS5s”.
+Todavía no se conoce ninguna PS5 guardada en Tailscale. En casa, conéctate a tu PS5 y elige Tailscale en su pestaña Consola; fuera de casa, elige “Buscar mis PS5”.
+
+1 saved PS5 can be reached away from home. Keep it switched on: in rest mode it leaves Tailscale.
+1 PS5 guardada se puede usar fuera de casa. Déjala encendida: en modo de reposo sale de Tailscale.
+
+{} saved PS5s can be reached away from home. Keep them switched on: in rest mode they leave Tailscale.
+{0} PS5 guardadas se pueden usar fuera de casa. Déjalas encendidas: en modo de reposo salen de Tailscale.
+
+There is no network right now. Tailscale connects again by itself.
+Ahora no hay red. Tailscale se conecta de nuevo por sí solo.
+
+Sign in again
+Iniciar sesión de nuevo
+
+The sign-in of this Switch ran out, or it was removed from your Tailscale network.
+La sesión de esta Switch caducó, o se quitó de tu red de Tailscale.
+
+Tailscale says: {}.
+Tailscale dice: {0}.
+
+The last problem: {}.
+El último problema: {0}.
+
+Back to the home network
+Volver a la red de casa
+
+through Tailscale
+por Tailscale
+
+through Tailscale (direct, {} ms)
+por Tailscale (directo, {0} ms)
+
+through Tailscale (direct)
+por Tailscale (directo)
+
+through Tailscale (relayed)
+por Tailscale (con relevo)
+
+This PS5 is reached {} right now. Remote Play, files and transfers work this way; sending the helper needs your home network.
+Ahora mismo se llega a esta PS5 {0!}. Remote Play, los archivos y las transferencias funcionan así; enviar el ayudante necesita la red de tu casa.
+
+This PS5 is reached {} right now, because you are trying it. Remote Play, files and transfers work this way; sending the helper needs your home network.
+Ahora mismo se llega a esta PS5 {0!}, porque lo estás probando. Remote Play, los archivos y las transferencias funcionan así; enviar el ayudante necesita la red de tu casa.
+
+Put this PS5 on Tailscale
+Poner esta PS5 en Tailscale
+
+This PS5 is not on Tailscale. On your Tailscale network this Switch reaches it from anywhere. The PS5 serves only Remote Play and PS5Upload there, and only to the devices on its own list.
+Esta PS5 no está en Tailscale. En tu red de Tailscale, esta Switch llega a ella desde cualquier lugar. Ahí la PS5 solo atiende Remote Play y PS5Upload, y solo a los dispositivos de su propia lista.
+
+Scan this with your phone, or open {} on any device, and sign in to your Tailscale account to add the PS5. This screen goes on by itself.
+Escanea esto con tu teléfono, o abre {0} en cualquier dispositivo, e inicia sesión en tu cuenta de Tailscale para agregar la PS5. Esta pantalla continúa sola.
+
+Try it now, from home
+Probarlo ahora, desde casa
+
+Take it off Tailscale
+Quitarla de Tailscale
+
+This PS5 is on your Tailscale network as {}, at {}.
+Esta PS5 está en tu red de Tailscale como {0}, en {1}.
+
+This PS5 is on your Tailscale network.
+Esta PS5 está en tu red de Tailscale.
+
+This Switch may reach it from anywhere. Keep the PS5 switched on: in rest mode it leaves Tailscale.
+Esta Switch puede llegar a ella desde cualquier lugar. Deja la PS5 encendida: en modo de reposo sale de Tailscale.
+
+This Switch is not on its list of devices yet. Close this and open it again in a moment.
+Esta Switch aún no está en su lista de dispositivos. Cierra esto y ábrelo de nuevo en un momento.
+
+This Switch is not on Tailscale itself yet: choose “This Switch” below.
+Esta Switch todavía no está en Tailscale: elige “Esta Switch” abajo.
+
+The PS5 is signed in. Your Tailscale network has its owner approve new devices: approve the PS5 on Tailscale's admin page, under Machines.
+La PS5 inició sesión. En tu red de Tailscale el dueño aprueba los dispositivos nuevos: aprueba la PS5 en la página de administración de Tailscale, en Machines.
+
+The PS5 is connecting to Tailscale ({}).
+La PS5 se está conectando a Tailscale ({0}).
+
+This Switch: {}
+Esta Switch: {0!}
+
+Tailscale on the PS5
+Tailscale en la PS5
+
+No saved PS5 answered on Tailscale
+Ninguna PS5 guardada respondió en Tailscale
+
+A PS5 is found when it is switched on, its own Tailscale is on, and this Switch is on its list of devices: all three are set from its Console tab at home, or in PS5Upload on a computer there. You can also type its Tailscale address: X on the saved PS5, then Tailscale address.
+Una PS5 se encuentra cuando está encendida, su propio Tailscale está activado y esta Switch está en su lista de dispositivos: las tres cosas se ajustan desde su pestaña Consola en casa, o en PS5Upload en una computadora ahí. También puedes escribir su dirección de Tailscale: X sobre la PS5 guardada y luego Dirección de Tailscale.
+
+Found on Tailscale: {}. It can be reached away from home now.
+Encontrada en Tailscale: {0}. Ya se puede usar fuera de casa.
+
+Tailscale could not be tried
+No se pudo probar Tailscale
+
+Tailscale did not start
+Tailscale no se inició
+
+Sign this Switch out of Tailscale?
+¿Cerrar la sesión de Tailscale en esta Switch?
+
+It forgets its sign-in and cannot reach your PS5 away from home until you sign it in again. It stays in the list of your Tailscale network until you remove it there.
+Olvida su sesión y no puede llegar a tu PS5 fuera de casa hasta que inicies sesión de nuevo. Sigue en la lista de tu red de Tailscale hasta que la quites ahí.
+
+Connecting through Tailscale
+Conectando por Tailscale
+
+Looking for your PS5s on Tailscale
+Buscando tus PS5 en Tailscale
+
+This PS5's Tailscale address (100.x.x.x); empty: none
+Dirección de Tailscale de esta PS5 (100.x.x.x); vacío: ninguna
+
+Putting the PS5 on Tailscale
+Poniendo la PS5 en Tailscale
+
+Taking the PS5 off Tailscale
+Quitando la PS5 de Tailscale
+
+That is no Tailscale address
+Eso no es una dirección de Tailscale
+
+“{}” is not one: they start with 100 and look like 100.101.102.103. The PS5's own is shown in its Console tab under Tailscale, and in the list of your devices at Tailscale.
+“{0}” no lo es: empiezan con 100 y se ven como 100.101.102.103. La de la PS5 se muestra en su pestaña Consola, en Tailscale, y en la lista de tus dispositivos en Tailscale.
+
+The app has not started yet.
+La app todavía no se inició.
+
+Tailscale did not start: {}.
+Tailscale no se inició: {0}.
+
+This PS5 has not told this Switch its Tailscale address yet.
+Esta PS5 aún no le dijo a esta Switch su dirección de Tailscale.
+
+This Switch is not on Tailscale ({}).
+Esta Switch no está en Tailscale ({0}).
+
+# ---- saves
+
+Backing up {}: {}
+Copiando {0}: {1!}
+
+Restoring {}: {}
+Restaurando {0}: {1!}
+
+Backing up {}:
+Copiando {0}:
+
+Restoring {}:
+Restaurando {0}:
+
+Asking the PS5 for its saves
+Pidiendo a la PS5 sus partidas guardadas
+
+No saves on this PS5
+No hay partidas guardadas en esta PS5
+
+A game's save shows here once the game has saved.
+La partida de un juego aparece aquí cuando el juego ya guardó.
+
+PS4 game
+Juego de PS4
+
+PS5 game
+Juego de PS5
+
+No backup
+Sin copia
+
+1 backup, {}
+1 copia, {0}
+
+{} backups, newest {}
+{0} copias, la última {1}
+
+Back up
+Hacer copia
+
+before a restore
+antes de restaurar
+
+Wait until the running backup or restore has finished.
+Espera a que termine la copia o la restauración en curso.
+
+Back up to the SD card
+Hacer copia en la tarjeta SD
+
+Restore a backup
+Restaurar una copia
+
+Delete a backup
+Eliminar una copia
+
+The SD card is full
+La tarjeta SD está llena
+
+This save needs {} on the SD card.
+Esta partida necesita {0} en la tarjeta SD.
+
+Copying the save to the SD card
+Copiando la partida a la tarjeta SD
+
+The backup from {} replaces the save that is on the PS5 now. That one is backed up first, so you can go back. Close the game on the PS5 before you restore. A backup works on the PS5 and for the user it was made from.
+La copia del {0} reemplaza la partida que está ahora en la PS5. Esa se copia primero, así puedes volver atrás. Cierra el juego en la PS5 antes de restaurar. Una copia sirve en la PS5 y para el usuario con que se hizo.
+
+Restore the save of {}?
+¿Restaurar la partida de {0}?
+
+Restore
+Restaurar
+
+The save on the PS5 is backed up before a restore, and that needs {} on the SD card.
+La partida de la PS5 se copia antes de restaurar, y eso necesita {0} en la tarjeta SD.
+
+Starting
+Iniciando
+
+The backup from {} ({}) is deleted from the SD card. The save on the PS5 is not touched.
+La copia del {0} ({1}) se borra de la tarjeta SD. La partida en la PS5 no se toca.
+
+Delete this backup?
+¿Eliminar esta copia?
+
+The save of {} is backed up on the SD card.
+La partida de {0} ya tiene copia en la tarjeta SD.
+
+The save is restored
+La partida está restaurada
+
+{} has its save from the backup again. Start the game on the PS5 to use it.
+{0} tiene otra vez su partida de la copia. Inicia el juego en la PS5 para usarla.
+
+The backup was not made
+No se hizo la copia
+
+The restore did not finish
+La restauración no terminó
+
+The backup is deleted.
+La copia se eliminó.
+
+The backup was not deleted
+La copia no se eliminó
+
+It was stopped.
+Se detuvo.
+
+It was cancelled.
+Se canceló.
+
+The PS5 was disconnected.
+La PS5 se desconectó.
+
+The copy could not be started.
+No se pudo iniciar la copia.
+
+No PS5 is connected.
+No hay ninguna PS5 conectada.
+
+Save of {}
+Partida de {0}
+
+The PS5 gave nothing for this save.
+La PS5 no entregó nada de esta partida.
+
+That backup is not complete on the SD card.
+Esa copia no está completa en la tarjeta SD.
+
+That backup belongs to another save.
+Esa copia es de otra partida.
+
+{} is running on the PS5. Close the game first, then restore.
+{0} está abierto en la PS5. Cierra primero el juego y luego restaura.
+
+Backing up the save that is on the PS5 now
+Copiando la partida que está ahora en la PS5
+
+The save on the PS5 could not be backed up first, so nothing was changed. {}
+No se pudo copiar primero la partida de la PS5, así que no se cambió nada. {0!}
+
+Clearing the save's folder on the PS5
+Vaciando la carpeta de la partida en la PS5
+
+The restore stopped half way: {} The save that was on the PS5 is in the backup marked “before restore”.
+La restauración se detuvo a la mitad: {0!} La partida que estaba en la PS5 está en la copia marcada “antes de restaurar”.
+
+Copying the backup to the PS5
+Copiando la copia de seguridad a la PS5
+
+Restore of {}
+Restauración de {0}
+
+{} You can resume it under Transfers.
+{0!} Puedes reanudarla en Transferencias.
+
+That is not a backup.
+Eso no es una copia.
+
+# ---- cheats
+
+1 cheat file
+1 archivo de trucos
+
+{} cheat files, the first {} shown
+{0} archivos de trucos, se muestran los primeros {1}
+
+{} cheat files
+{0} archivos de trucos
+
+Cheats for “{}” in the community's lists
+Trucos para “{0}” en las listas de la comunidad
+
+Search again
+Buscar de nuevo
+
+Looking in the lists on GitHub
+Buscando en las listas de GitHub
+
+The lists could not be read
+No se pudieron leer las listas
+
+Nothing found
+No se encontró nada
+
+Try part of the game's name, or its ID as the PS5 shows it (like CUSA01234 or PPSA01234).
+Prueba con parte del nombre del juego, o con su ID como lo muestra la PS5 (como CUSA01234 o PPSA01234).
+
+for version {}
+para la versión {0}
+
+Add to the PS5
+Agregar a la PS5
+
+Running on the PS5
+Abierto en la PS5
+
+Not running: switches are kept for its next start
+Cerrado: los interruptores se guardan para su próximo inicio
+
+Asking the PS5 for this game's cheats
+Pidiendo a la PS5 los trucos de este juego
+
+The cheats could not be read
+No se pudieron leer los trucos
+
+This game's cheat files hold no cheats
+Los archivos de trucos de este juego no tienen trucos
+
+Switch off
+Desactivar
+
+Switch on
+Activar
+
+Asking the PS5 about its cheats
+Consultando a la PS5 sobre sus trucos
+
+Cheats could not be read
+No se pudieron leer los trucos
+
+Off: cheats are not applied when a game starts
+Desactivado: los trucos no se aplican al iniciar un juego
+
+Paused for {}: it closed twice right after its cheats
+En pausa para {0}: se cerró dos veces justo después de sus trucos
+
+{} is running
+{0} está abierto
+
+no game is running
+no hay ningún juego abierto
+
+Cheat engine on the PS5
+Motor de trucos en la PS5
+
+Engine off
+Apagar motor
+
+Engine on
+Encender motor
+
+Find cheats
+Buscar trucos
+
+No cheat files on the PS5 yet
+Todavía no hay archivos de trucos en la PS5
+
+Press X to look for a game's cheats in the community's lists. Cheats change a game while it runs: use them offline, and back up the save first.
+Presiona X para buscar los trucos de un juego en las listas de la comunidad. Los trucos cambian un juego mientras está abierto: úsalos sin conexión, y haz antes una copia de la partida.
+
+made for version {}
+hecho para la versión {0}
+
+None on
+Ninguno activado
+
+{} on
+{0} activados
+
+1 on
+1 activado
+
+running
+abierto
+
+Find more cheats for this game
+Buscar más trucos para este juego
+
+Remove this game's cheat files
+Quitar los archivos de trucos de este juego
+
+This cheat is for another version
+Este truco es para otra versión
+
+{}. The PS5 does not switch it on, because it would write to the wrong places in the game.
+{0!}. La PS5 no lo activa, porque escribiría en lugares equivocados del juego.
+
+A game's name, or its ID like CUSA01234
+Nombre de un juego, o su ID como CUSA01234
+
+Remove the cheat files of {}?
+¿Quitar los archivos de trucos de {0}?
+
+Its cheat files are deleted from the PS5, and which of them were switched on is forgotten. The game and its saves are not touched.
+Sus archivos de trucos se borran de la PS5, y se olvida cuáles estaban activados. El juego y sus partidas no se tocan.
+
+The cheat was not switched
+El truco no se cambió
+
+The cheat engine is on.
+El motor de trucos está encendido.
+
+The cheat engine is off.
+El motor de trucos está apagado.
+
+The cheat engine
+El motor de trucos
+
+The cheat file was not added
+No se agregó el archivo de trucos
+
+The cheat files are removed.
+Los archivos de trucos se quitaron.
+
+The cheat files were not removed
+No se quitaron los archivos de trucos
+
+Made for version {}, yours is {}
+Hecho para la versión {0}, la tuya es la {1}
+
+Made for version {}
+Hecho para la versión {0}
+
+Made for version, yours is {}
+Hecho para otra versión, la tuya es la {0}
+
+Made for version
+Hecho para otra versión
+
+Applied late: restart the game if it does nothing
+Aplicado tarde: reinicia el juego si no hace nada
+
+Applied
+Aplicado
+
+Waiting for the game
+Esperando al juego
+
+Waiting for the game: {}
+Esperando al juego: {0}
+
+Could not be applied
+No se pudo aplicar
+
+Could not be applied: {}
+No se pudo aplicar: {0}
+
+The game changed it
+El juego lo cambió
+
+The game changed it: {}
+El juego lo cambió: {0}
+
+Made for another version of the game
+Hecho para otra versión del juego
+
+The PS5 did not understand which cheat was meant.
+La PS5 no entendió a qué truco se refería.
+
+The PS5 said: {}
+La PS5 dijo: {0}
+
+The PS5's answer about cheats was not understood. Send the helper again.
+No se entendió la respuesta de la PS5 sobre los trucos. Envía el ayudante otra vez.
+
+This game has no cheat files on the PS5 any more.
+Este juego ya no tiene archivos de trucos en la PS5.
+
+The PS5 refused.
+La PS5 se negó.
+
+The PS5 could not remove this game's cheat files.
+La PS5 no pudo quitar los archivos de trucos de este juego.
+
+GitHub sent more than a cheat file can be.
+GitHub envió más de lo que puede ocupar un archivo de trucos.
+
+That file's name is not one a cheat file has.
+El nombre de ese archivo no es el de un archivo de trucos.
+
+That cheat file is not in its list any more.
+Ese archivo de trucos ya no está en su lista.
+
+The file from GitHub is damaged. Nothing was put on the PS5.
+El archivo de GitHub está dañado. No se puso nada en la PS5.
+
+# ---- captures
+
+Asking the PS5 for its screenshots and clips
+Pidiendo a la PS5 sus capturas de pantalla y clips
+
+{} and {} on the PS5, newest first
+{0!} y {1!} en la PS5, primero lo más reciente
+
+{} and {} on the PS5, newest first.
+{0!} y {1!} en la PS5, primero lo más reciente.
+
+1 screenshot
+1 captura de pantalla
+
+{} screenshots
+{0} capturas de pantalla
+
+1 clip
+1 clip
+
+{} clips
+{0} clips
+
+{} in HDR is not shown.
+{0!} en HDR no se muestra.
+
+{} in HDR are not shown.
+{0!} en HDR no se muestran.
+
+Showing all
+Mostrando todo
+
+Screenshots only
+Solo capturas
+
+Showing screenshots
+Mostrando capturas
+
+Clips only
+Solo clips
+
+Showing clips
+Mostrando clips
+
+Show all
+Mostrar todo
+
+No screenshots or clips on this PS5
+No hay capturas de pantalla ni clips en esta PS5
+
+None of this kind
+Ninguno de este tipo
+
+Press the Create button on the PS5's controller during a game to take one.
+Presiona el botón Crear del control de la PS5 durante un juego para hacer una.
+
+Open clip
+Abrir clip
+
+View
+Ver
+
+Loading the screenshot ({})
+Cargando la captura de pantalla ({0})
+
+Opening the clip
+Abriendo el clip
+
+A video clip ({}). A plays it from the PS5.
+Un clip de video ({0}). A lo reproduce desde la PS5.
+
+Hide this
+Ocultar esto
+
+Play again
+Reproducir de nuevo
+
+Stop Remote Play first.
+Primero detén Remote Play.
+
+This clip does not play here
+Este clip no se reproduce aquí
+
+Copy to the SD card
+Copiar a la tarjeta SD
+
+The SD card cannot hold a file with this capture's name.
+La tarjeta SD no admite un archivo con el nombre de esta captura.
+
+It is being copied already: see Transfers.
+Ya se está copiando: mira en Transferencias.
+
+The SD card could not be written
+No se pudo escribir en la tarjeta SD
+
+Copying to {} on the SD card: see Transfers.
+Copiando a {0} en la tarjeta SD: mira en Transferencias.
+
+The picture could not be shown.
+No se pudo mostrar la imagen.
+
+There is no room to show the picture.
+No hay memoria para mostrar la imagen.
+
+This is not a picture the app can show (JPEG or JPEG XR).
+Esta no es una imagen que la app pueda mostrar (JPEG o JPEG XR).
+
+The picture is damaged or was not read whole.
+La imagen está dañada o no se leyó entera.
+
+The picture is too large to show.
+La imagen es demasiado grande para mostrarla.
+
+There is not enough memory to show the picture.
+No hay memoria suficiente para mostrar la imagen.
+
+This kind of JPEG XR picture cannot be shown.
+Este tipo de imagen JPEG XR no se puede mostrar.
+
+HDR pictures in JPEG XR cannot be shown.
+Las imágenes HDR en JPEG XR no se pueden mostrar.
+
+The clip is too long to be played here.
+El clip es demasiado largo para reproducirlo aquí.
+
+The clip has no index: it is damaged, or was still being written.
+El clip no tiene índice: está dañado, o todavía se estaba grabando.
+
+The clip has no video in it.
+El clip no tiene video.
+
+This clip's video is {}, which cannot be played here: only H.264 in MP4.
+El video de este clip es {0}, que no se puede reproducir aquí: solo H.264 en MP4.
+
+This clip is saved in pieces (a fragmented MP4), which cannot be played here.
+Este clip está guardado en partes (un MP4 fragmentado), que no se puede reproducir aquí.
+
+The clip has no pictures in it.
+El clip no tiene imágenes.
+
+This clip's sound is {}, which cannot be played here: only AAC in MP4.
+El sonido de este clip es {0}, que no se puede reproducir aquí: solo AAC en MP4.
+
+The clip has no picture to start from.
+El clip no tiene una imagen desde la cual empezar.
+
+This is not a WebM clip.
+Esto no es un clip WebM.
+
+This clip's video is {}, which cannot be played here: only VP9 in WebM.
+El video de este clip es {0}, que no se puede reproducir aquí: solo VP9 en WebM.
+
+This clip's sound is {}, which cannot be played here: only Opus in WebM.
+El sonido de este clip es {0}, que no se puede reproducir aquí: solo Opus en WebM.
+
+This clip is in HDR (10 bits a colour), which the Switch's video decoder cannot play. X copies it to the SD card to watch elsewhere. Clips the PS5 saves as MP4, or with HDR off, play here.
+Este clip está en HDR (10 bits por color), que el decodificador de video de la Switch no puede reproducir. X lo copia a la tarjeta SD para verlo en otro lugar. Los clips que la PS5 guarda como MP4, o con HDR desactivado, sí se reproducen aquí.
+
+The clip could not be started: {}.
+No se pudo iniciar el clip: {0}.
+
+This clip's pictures are {} x {}, which the Switch's video decoder does not take.
+Las imágenes de este clip son de {0} x {1}, que el decodificador de video de la Switch no acepta.
+
+The Switch's video decoder did not open for this clip.
+El decodificador de video de la Switch no se abrió para este clip.
+
+This clip's sound has more than two channels and is not played.
+El sonido de este clip tiene más de dos canales y no se reproduce.
+
+This clip's sound could not be opened.
+No se pudo abrir el sonido de este clip.
+
+The Switch's video decoder could not read this clip ({}).
+El decodificador de video de la Switch no pudo leer este clip ({0}).

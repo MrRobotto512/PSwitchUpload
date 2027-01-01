@@ -45,6 +45,7 @@ mod rp_regist_keys;
 pub mod rp_session;
 #[rustfmt::skip]
 pub mod rp_stream;
+pub mod lang;
 mod names;
 pub mod saves;
 pub mod shots;
